@@ -9,6 +9,7 @@ const PROTECTED = [
   "/leaderboard",
   "/voice",
   "/forms",
+  "/feed",
   "/birthdays",
   "/me",
   "/notifications",

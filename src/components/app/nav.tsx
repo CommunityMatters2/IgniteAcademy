@@ -16,6 +16,7 @@ import {
   Clock,
   Crown,
   Sparkles,
+  Flame,
 } from "lucide-react";
 import { Sheet, useSheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -23,15 +24,17 @@ import { cn } from "@/lib/utils";
 const tabs = [
   { href: "/home", label: "Home", icon: House },
   { href: "/school", label: "School", icon: GraduationCap },
+  { href: "/feed", label: "Feed", icon: Flame },
   { href: "/help", label: "Help", icon: BookOpen },
-  { href: "/awards", label: "Awards", icon: Award },
   { href: "/me", label: "Me", icon: UserRound },
 ];
 
 const quick = [
+  { href: "/feed", label: "Post to the wall", body: "Share a win, a shout-out or a photo", icon: Flame, tone: "bg-[#ff8a3d] text-black" },
   { href: "/clock", label: "Clock in / out", body: "Log your time at IGNITE", icon: Clock, tone: "bg-brand text-brand-fg" },
   { href: "/school?add=report", label: "Upload report card", body: "Photo or PDF from this grading period", icon: GraduationCap, tone: "bg-brand text-brand-fg" },
   { href: "/school?add=checkin", label: "Weekly attendance check-in", body: "Prove you're showing up on time", icon: CalendarCheck, tone: "bg-info text-white" },
+  { href: "/awards", label: "Awards & badges", body: "Your trophy case and points", icon: Award, tone: "bg-gold text-gold-fg" },
   { href: "/awards?claim=1", label: "Claim a badge", body: "Got your license? Passed a class? Show us", icon: Sparkles, tone: "bg-gold text-gold-fg" },
   { href: "/voice?add=1", label: "Share an idea", body: "Help shape what IGNITE does next", icon: Lightbulb, tone: "bg-[#c084fc] text-black" },
   { href: "/forms", label: "My forms", body: "Permission slips & sign-offs", icon: ClipboardCheck, tone: "bg-surface-3 text-fg" },
@@ -88,6 +91,7 @@ const sideGroups = [
     title: "My IGNITE",
     links: [
       { href: "/home", label: "Home", icon: House },
+      { href: "/feed", label: "Feed", icon: Flame },
       { href: "/clock", label: "My hours", icon: Clock },
       { href: "/school", label: "School", icon: GraduationCap },
       { href: "/awards", label: "Awards", icon: Award },

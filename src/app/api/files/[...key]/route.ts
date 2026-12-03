@@ -5,6 +5,7 @@ import { readStoredFile } from "@/lib/storage";
  * Serves private uploads after checking access:
  *   avatars/{userId}/…  → any signed-in user
  *   u/{userId}/…        → that user, or an admin
+ *   feed/…              → any signed-in user (community feed photos)
  */
 export async function GET(_req: Request, ctx: RouteContext<"/api/files/[...key]">) {
   const { key: parts } = await ctx.params;
@@ -17,7 +18,7 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/files/[...key]"
   const isAdmin = s.user.role === "admin";
   const [scope, owner] = key.split("/");
   const allowed =
-    (scope === "avatars") || (scope === "u" && (owner === s.user.id || isAdmin)) || (scope === "badges");
+    scope === "avatars" || scope === "feed" || (scope === "u" && (owner === s.user.id || isAdmin)) || (scope === "badges");
   if (!allowed) return new Response("Forbidden", { status: 403 });
 
   const file = await readStoredFile(key);

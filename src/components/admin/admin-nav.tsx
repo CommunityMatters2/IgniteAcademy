@@ -6,6 +6,7 @@ import {
   Award,
   BookOpen,
   Cake,
+  Flame,
   ClipboardList,
   Clock,
   Crown,
@@ -45,6 +46,7 @@ export const adminGroups: { title: string; links: NavLink[] }[] = [
   {
     title: "Communicate",
     links: [
+      { href: "/admin/feed", label: "Feed", icon: Flame },
       { href: "/admin/announcements", label: "Announcements", icon: Megaphone },
       { href: "/admin/forms", label: "Forms", icon: ClipboardList },
     ],

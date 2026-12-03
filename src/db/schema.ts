@@ -522,6 +522,82 @@ export const setting = pgTable("setting", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/* ───────────────────────── Community feed ───────────────────────── */
+
+export const REACTIONS = ["fire", "heart", "clap", "laugh", "hundred"] as const;
+export type Reaction = (typeof REACTIONS)[number];
+
+export const post = pgTable(
+  "feed_post",
+  {
+    id: id(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    body: text("body").notNull().default(""),
+    imageKey: text("image_key"),
+    imageType: text("image_type"),
+    pinned: boolean("pinned").notNull().default(false),
+    /** Hidden by staff or auto-hidden after repeated reports. Hidden posts only show to staff (and the author). */
+    hidden: boolean("hidden").notNull().default(false),
+    hiddenReason: text("hidden_reason"),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("feed_post_created_idx").on(t.createdAt), index("feed_post_user_idx").on(t.userId)],
+);
+
+export const postReaction = pgTable(
+  "feed_reaction",
+  {
+    postId: text("post_id")
+      .notNull()
+      .references(() => post.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    reaction: text("reaction").$type<Reaction>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.postId, t.userId] })],
+);
+
+export const postComment = pgTable(
+  "feed_comment",
+  {
+    id: id(),
+    postId: text("post_id")
+      .notNull()
+      .references(() => post.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    hidden: boolean("hidden").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [index("feed_comment_post_idx").on(t.postId)],
+);
+
+export const postReport = pgTable(
+  "feed_report",
+  {
+    id: id(),
+    postId: text("post_id")
+      .notNull()
+      .references(() => post.id, { onDelete: "cascade" }),
+    commentId: text("comment_id").references(() => postComment.id, { onDelete: "cascade" }),
+    reporterId: text("reporter_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    reason: text("reason").notNull(),
+    status: text("status").$type<"open" | "resolved">().notNull().default("open"),
+    resolvedBy: text("resolved_by"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("feed_report_status_idx").on(t.status)],
+);
+
 /* ───────────────────────── Relations ───────────────────────── */
 
 export const userRelations = relations(user, ({ one, many }) => ({

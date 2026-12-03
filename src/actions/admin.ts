@@ -16,6 +16,7 @@ import {
   cohort,
   counselorVerification,
   form,
+  formResponse,
   helpRequest,
   idea,
   profile,
@@ -37,7 +38,9 @@ import { requireAdmin, requireStaff, type Role } from "@/lib/session";
 import { getSettings, saveSettings, type ProgramSettings } from "@/lib/settings";
 import { monthLabel, prettyDate, zonedToday, zonedWallToDate } from "@/lib/dates";
 import { maybeAwardVisitPoints } from "@/lib/clock";
+import { getEligibility } from "@/lib/eligibility";
 import { deleteStoredFile } from "@/lib/storage";
+import { normalizeUrl } from "@/lib/forms";
 import type { ActionState } from "@/lib/utils";
 
 const str = (v: FormDataEntryValue | null) => (typeof v === "string" ? v.trim() : "");
@@ -128,22 +131,135 @@ export async function updateUserAction(_: ActionState, fd: FormData): Promise<Ac
     .update(user)
     .set({ role, ...(name.length >= 2 ? { name } : {}), updatedAt: new Date() })
     .where(eq(user.id, userId));
-  const override = str(fd.get("eligibilityOverride"));
   await db
     .insert(profile)
     .values({ userId })
     .onConflictDoNothing();
   await db
     .update(profile)
+    .set({ cohortId: opt(fd.get("cohortId")), updatedAt: new Date() })
+    .where(eq(profile.userId, userId));
+  await audit(me.id, "user.update", { type: "user", id: userId }, { role });
+  revalidatePath("/admin", "layout");
+  return { ok: true, message: "Saved." };
+}
+
+const looseEmail = z.string().trim().email();
+
+/** Staff edit of a student's contact & school info (everything the student fills in on their profile). */
+export async function updateStudentInfoAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const userId = str(fd.get("userId"));
+  const u = await db.query.user.findFirst({ where: eq(user.id, userId) });
+  if (!u) return { error: "User not found." };
+
+  const name = str(fd.get("name"));
+  if (name.length < 2) return { error: "Enter their full name." };
+  const email = str(fd.get("email")).toLowerCase();
+  if (!looseEmail.safeParse(email).success) return { error: "Enter a valid login email." };
+  if (email !== u.email.toLowerCase()) {
+    const taken = await db.query.user.findFirst({ where: eq(user.email, email) });
+    if (taken) return { error: `${email} is already used by ${taken.name}.` };
+  }
+  for (const k of ["guardianEmail", "counselorEmail"] as const) {
+    const v = str(fd.get(k));
+    if (v && !looseEmail.safeParse(v).success) return { error: `${k === "guardianEmail" ? "Guardian" : "Counselor"} email looks off.` };
+  }
+  const birthday = str(fd.get("birthday"));
+  if (birthday && (!/^\d{4}-\d{2}-\d{2}$/.test(birthday) || birthday >= zonedToday().iso || birthday < "1990-01-01"))
+    return { error: "Check the birthday." };
+
+  const fields = {
+    preferredName: opt(fd.get("preferredName")),
+    birthday: birthday || null,
+    phone: opt(fd.get("phone")),
+    school: opt(fd.get("school")),
+    gradeLevel: opt(fd.get("gradeLevel")),
+    guardianName: opt(fd.get("guardianName")),
+    guardianPhone: opt(fd.get("guardianPhone")),
+    guardianEmail: opt(fd.get("guardianEmail")),
+    counselorName: opt(fd.get("counselorName")),
+    counselorEmail: opt(fd.get("counselorEmail")),
+    counselorPhone: opt(fd.get("counselorPhone")),
+    tshirtSize: opt(fd.get("tshirtSize")),
+  };
+  for (const [k, v] of Object.entries(fields)) if (v && v.length > 120) return { error: `${k} is too long.` };
+
+  await db
+    .update(user)
+    .set({ name, email, ...(email !== u.email.toLowerCase() ? { emailVerified: false } : {}), updatedAt: new Date() })
+    .where(eq(user.id, userId));
+  await db
+    .insert(profile)
+    .values({ userId, ...fields })
+    .onConflictDoUpdate({ target: profile.userId, set: { ...fields, updatedAt: new Date() } });
+  await audit(me.id, "user.edit_info", { type: "user", id: userId }, {
+    ...(email !== u.email.toLowerCase() ? { emailFrom: u.email, emailTo: email } : {}),
+    ...(name !== u.name ? { nameFrom: u.name, nameTo: name } : {}),
+  });
+  revalidatePath("/admin", "layout");
+  return {
+    ok: true,
+    message: email !== u.email.toLowerCase() ? `Saved. They now sign in with ${email}.` : "Student info saved.",
+  };
+}
+
+/**
+ * Program status (separate from pausing the account):
+ *  - hold:    mark not eligible, with a reason the student sees. They can still log in.
+ *  - release: take off hold and mark eligible, even if a requirement is missing.
+ *  - auto:    let the app decide again from report cards, check-ins and counselor info.
+ */
+export async function setEligibilityAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const userId = str(fd.get("userId"));
+  const mode = str(fd.get("mode"));
+  const note = opt(fd.get("note"))?.slice(0, 300) ?? null;
+  if (!["hold", "release", "auto"].includes(mode)) return { error: "Pick an option." };
+  if (mode === "hold" && !note) return { error: "Add a reason so the student knows what to fix." };
+  await db.insert(profile).values({ userId }).onConflictDoNothing();
+  await db
+    .update(profile)
     .set({
-      cohortId: opt(fd.get("cohortId")),
-      eligibilityOverride: override === "eligible" || override === "on_hold" ? override : null,
+      eligibilityOverride: mode === "hold" ? "on_hold" : mode === "release" ? "eligible" : null,
+      eligibilityNote: mode === "auto" ? null : note,
       updatedAt: new Date(),
     })
     .where(eq(profile.userId, userId));
-  await audit(me.id, "user.update", { type: "user", id: userId }, { role, override: override || null });
+  if (mode === "hold") await notify(userId, "Your IGNITE status is on hold", note ?? undefined, "/home");
+  if (mode === "release") await notify(userId, "You're off hold 🎉", note ?? "Welcome back — keep it up!", "/home");
+  await audit(me.id, `eligibility.${mode}`, { type: "user", id: userId }, { note });
   revalidatePath("/admin", "layout");
-  return { ok: true, message: "Saved." };
+  return {
+    ok: true,
+    message: mode === "hold" ? "Put on hold. Student notified." : mode === "release" ? "Taken off hold. Student notified." : "Back to automatic status.",
+  };
+}
+
+/** Email the student what they still need to do. */
+export async function remindStudentAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const userId = str(fd.get("userId"));
+  const target = await studentEmail(userId);
+  if (!target) return { error: "User not found." };
+  const elig = await getEligibility(userId);
+  const todo = elig.checks.filter((c) => c.state === "missing" || c.state === "failed");
+  if (!todo.length) return { error: "Nothing missing that the student can fix right now." };
+  await notify(userId, "Action needed to stay eligible", todo.map((c) => c.label).join(", "), "/home");
+  const res = await sendEmail({
+    to: target.email,
+    subject: "IGNITE: action needed to stay eligible",
+    preview: todo.map((c) => c.label).join(", "),
+    heading: `Hi ${target.first}, a quick reminder`,
+    paragraphs: [
+      "To stay in good standing with IGNITE Academy, please finish these:",
+      ...todo.map((c) => `• ${c.label}: ${c.hint}`),
+    ],
+    cta: { label: "Open IGNITE", href: `${appUrl()}/home` },
+  });
+  await audit(me.id, "user.remind", { type: "user", id: userId }, { items: todo.map((c) => c.key) });
+  if (!res.ok) return { error: "Couldn't send the email. They still got an in-app notification." };
+  return { ok: true, message: `Reminder sent to ${target.email}.` };
 }
 
 export async function banUserAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -280,21 +396,60 @@ export async function reviewCheckinAction(_: ActionState, fd: FormData): Promise
   const id = str(fd.get("id"));
   const c = await db.query.attendanceCheckin.findFirst({ where: eq(attendanceCheckin.id, id) });
   if (!c) return { error: "Not found." };
+  if (c.status !== "pending") return { error: "This check-in was already reviewed." };
+
+  let verifiedPresent: number | null = null;
+  let verifiedLate: number | null = null;
+  let mismatch = false;
+  if (meta.decision === "approved") {
+    const verify = str(fd.get("verify"));
+    if (verify === "match") {
+      verifiedPresent = c.daysPresent;
+      verifiedLate = c.daysLate;
+    } else if (verify === "different") {
+      verifiedPresent = Number(str(fd.get("verifiedPresent")));
+      verifiedLate = Number(str(fd.get("verifiedLate")));
+      if (![verifiedPresent, verifiedLate].every((n) => Number.isInteger(n) && n >= 0 && n <= 5) || verifiedLate > verifiedPresent)
+        return { error: "Enter the days at school and days late shown on the proof (late can't be more than days at school)." };
+      mismatch = verifiedPresent !== c.daysPresent || verifiedLate !== c.daysLate;
+    } else if (verify === "no_proof") {
+      return { error: "If you can't verify it from the proof, use “Needs redo” and ask for a clearer screenshot." };
+    } else {
+      return { error: "Check the proof first: does it match what the student reported?" };
+    }
+  }
+
   await db
     .update(attendanceCheckin)
-    .set({ status: meta.decision, reviewNote: meta.note, reviewedBy: me.id, reviewedAt: new Date() })
+    .set({ status: meta.decision, reviewNote: meta.note, reviewedBy: me.id, reviewedAt: new Date(), verifiedPresent, verifiedLate, mismatch })
     .where(eq(attendanceCheckin.id, id));
-  if (meta.decision === "approved" && c.status !== "approved") {
+  const week = prettyDate(c.weekOf, "MMM d");
+  if (meta.decision === "approved") {
     const s = await getSettings();
-    await awardPoints(c.userId, s.points.checkin, `Attendance week of ${prettyDate(c.weekOf, "MMM d")}`, "checkin");
-    if (c.daysLate === 0) await awardPoints(c.userId, s.points.onTimeWeek, "On time all week", "checkin");
-    await notify(c.userId, "Check-in approved 🔥", `Week of ${prettyDate(c.weekOf, "MMM d")}`, "/school#attendance");
-  } else if (meta.decision === "rejected") {
+    await awardPoints(c.userId, s.points.checkin, `Attendance week of ${week}`, "checkin");
+    if (verifiedLate === 0 && (verifiedPresent ?? 0) > 0) await awardPoints(c.userId, s.points.onTimeWeek, "On time all week (verified)", "checkin");
+    await notify(
+      c.userId,
+      mismatch ? "Check-in approved with corrections" : "Check-in verified 🔥",
+      mismatch
+        ? `Week of ${week}: your school record shows ${verifiedPresent} day(s) at school, ${verifiedLate} late.${meta.note ? ` ${meta.note}` : ""}`
+        : `Week of ${week}`,
+      "/school#attendance",
+    );
+  } else {
     await notify(c.userId, "Check-in needs another look", meta.note ?? undefined, "/school#attendance");
   }
-  await audit(me.id, `checkin.${meta.decision}`, { type: "checkin", id }, { note: meta.note });
+  await audit(me.id, `checkin.${meta.decision}`, { type: "checkin", id }, {
+    note: meta.note,
+    claimed: { present: c.daysPresent, late: c.daysLate },
+    verified: meta.decision === "approved" ? { present: verifiedPresent, late: verifiedLate } : undefined,
+    mismatch: mismatch || undefined,
+  });
   revalidatePath("/admin", "layout");
-  return { ok: true, message: meta.decision === "approved" ? "Approved." : "Sent back." };
+  return {
+    ok: true,
+    message: meta.decision === "approved" ? (mismatch ? "Approved with corrected numbers. Student notified." : "Verified & approved.") : "Sent back.",
+  };
 }
 
 async function grantBadge(userId: string, badgeId: string, awardedBy: string, note: string | null) {
@@ -588,6 +743,52 @@ const fieldSchema = z.object({
   options: z.array(z.string().trim().min(1)).optional(),
 });
 
+const linkSchema = z.object({ label: z.string().trim().max(120), url: z.string().trim().max(2000) });
+
+/** Active students a form is assigned to. */
+async function formRecipients(f: { audience: string; recipientIds: string[] }) {
+  if (f.audience === "selected" && !f.recipientIds.length) return [];
+  return db
+    .select({ id: user.id, email: user.email, name: user.name })
+    .from(user)
+    .leftJoin(profile, eq(profile.userId, user.id))
+    .where(
+      and(
+        eq(user.role, "student"),
+        or(eq(user.banned, false), isNull(user.banned)),
+        f.audience === "all"
+          ? undefined
+          : f.audience === "selected"
+            ? inArray(user.id, f.recipientIds)
+            : eq(profile.cohortId, f.audience),
+      ),
+    );
+}
+
+async function notifyFormRecipients(
+  formId: string,
+  title: string,
+  dueDate: string | null,
+  recipients: { id: string; email: string }[],
+  reminder = false,
+) {
+  for (const r of recipients)
+    await notify(r.id, `${reminder ? "Reminder" : "New form"}: ${title}`, dueDate ? `Due ${prettyDate(dueDate)}` : undefined, `/forms/${formId}`);
+  return sendEmailToMany(
+    recipients.map((r) => r.email),
+    {
+      subject: reminder ? `Reminder: please fill out “${title}”` : `New form to fill: ${title}`,
+      preview: "Takes a minute on your phone.",
+      heading: reminder ? "Friendly reminder 📝" : "You have a new form 📝",
+      paragraphs: [
+        reminder ? `We still need your “${title}” form.` : `“${title}” is waiting for you in IGNITE.`,
+        ...(dueDate ? [`Due ${prettyDate(dueDate)}.`] : []),
+      ],
+      cta: { label: "Fill it out", href: `${appUrl()}/forms/${formId}` },
+    },
+  );
+}
+
 export async function saveFormAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const { user: me } = await requireAdmin();
   const title = str(fd.get("title"));
@@ -599,14 +800,38 @@ export async function saveFormAction(_: ActionState, fd: FormData): Promise<Acti
     return { error: e instanceof z.ZodError ? e.issues[0].message : "Fields are invalid." };
   }
   if (fields.some((f) => f.type === "choice" && !f.options?.length)) return { error: "Choice fields need options." };
+
+  let links: { label: string; url: string }[] = [];
+  try {
+    const raw = z.array(linkSchema).max(10).parse(JSON.parse(str(fd.get("links")) || "[]"));
+    for (const l of raw) {
+      if (!l.url && !l.label) continue;
+      const url = normalizeUrl(l.url);
+      if (!url) return { error: `“${l.url || l.label}” isn't a valid link. Paste the full web address (https://…).` };
+      links.push({ label: l.label || "Open link", url });
+    }
+  } catch {
+    return { error: "Links are invalid." };
+  }
+  links = links.slice(0, 10);
+
+  const audience = str(fd.get("audience")) || "all";
+  const recipientIds = audience === "selected" ? [...new Set(fd.getAll("recipientIds").map(String).filter(Boolean))] : [];
+  if (audience === "selected" && !recipientIds.length) return { error: "Pick at least one student to send this form to." };
+
   const values = {
     title,
     description: opt(fd.get("description")),
     fields,
+    links,
     requireSignature: fd.get("requireSignature") === "on",
-    audience: str(fd.get("audience")) || "all",
+    audience,
+    recipientIds,
     dueDate: opt(fd.get("dueDate")),
-    status: (str(fd.get("status")) || "draft") as "draft" | "published" | "closed",
+    status: (["draft", "published", "closed"].includes(str(fd.get("status"))) ? str(fd.get("status")) : "draft") as
+      | "draft"
+      | "published"
+      | "closed",
   };
   const id = str(fd.get("id"));
   let formId = id;
@@ -615,34 +840,42 @@ export async function saveFormAction(_: ActionState, fd: FormData): Promise<Acti
     const [row] = await db.insert(form).values({ ...values, createdBy: me.id }).returning({ id: form.id });
     formId = row.id;
   }
+  let notified = 0;
   if (values.status === "published" && fd.get("notify") === "on") {
-    const recipients = await db
-      .select({ id: user.id, email: user.email })
-      .from(user)
-      .leftJoin(profile, eq(profile.userId, user.id))
-      .where(
-        and(
-          eq(user.role, "student"),
-          or(eq(user.banned, false), isNull(user.banned)),
-          values.audience === "all" ? undefined : eq(profile.cohortId, values.audience),
-        ),
-      );
-    for (const r of recipients) await notify(r.id, `New form: ${title}`, values.dueDate ? `Due ${prettyDate(values.dueDate)}` : undefined, `/forms/${formId}`);
-    await sendEmailToMany(
-      recipients.map((r) => r.email),
-      {
-        subject: `New form to fill: ${title}`,
-        preview: "Takes a minute on your phone.",
-        heading: "You have a new form 📝",
-        paragraphs: [`“${title}” is waiting for you in IGNITE.`, ...(values.dueDate ? [`Due ${prettyDate(values.dueDate)}.`] : [])],
-        cta: { label: "Fill it out", href: `${appUrl()}/forms/${formId}` },
-      },
-    );
+    const recipients = await formRecipients(values);
+    const res = await notifyFormRecipients(formId, title, values.dueDate, recipients);
+    notified = res.sent;
   }
-  await audit(me.id, id ? "form.update" : "form.create", { type: "form", id: formId }, { status: values.status });
+  await audit(me.id, id ? "form.update" : "form.create", { type: "form", id: formId }, {
+    status: values.status,
+    audience,
+    recipients: recipientIds.length || undefined,
+    notified,
+  });
   revalidatePath("/admin/forms");
+  revalidatePath(`/admin/forms/${formId}`);
+  revalidatePath("/forms");
   if (!id) redirect(`/admin/forms/${formId}`);
-  return { ok: true, message: "Form saved." };
+  return { ok: true, message: notified ? `Form saved and sent to ${notified} student${notified === 1 ? "" : "s"}.` : "Form saved." };
+}
+
+/** Re-send the form to assigned students who haven't responded yet. */
+export async function remindFormAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const f = await db.query.form.findFirst({ where: eq(form.id, str(fd.get("id"))) });
+  if (!f) return { error: "Form not found." };
+  if (f.status !== "published") return { error: "Publish the form first." };
+  const [recipients, responded] = await Promise.all([
+    formRecipients(f),
+    db.select({ userId: formResponse.userId }).from(formResponse).where(eq(formResponse.formId, f.id)),
+  ]);
+  const done = new Set(responded.map((r) => r.userId));
+  const onlyIds = fd.getAll("userId").map(String).filter(Boolean);
+  const waiting = recipients.filter((r) => !done.has(r.id) && (!onlyIds.length || onlyIds.includes(r.id)));
+  if (!waiting.length) return { ok: true, message: "Everyone has responded. 🎉" };
+  const res = await notifyFormRecipients(f.id, f.title, f.dueDate, waiting, true);
+  await audit(me.id, "form.remind", { type: "form", id: f.id }, { count: waiting.length });
+  return { ok: true, message: `Reminder sent to ${res.sent || waiting.length} student${waiting.length === 1 ? "" : "s"}.` };
 }
 
 export async function deleteFormAction(fd: FormData) {
@@ -909,30 +1142,4 @@ export async function deleteCohortAction(fd: FormData) {
   await db.delete(cohort).where(eq(cohort.id, id));
   await audit(me.id, "cohort.delete", { type: "cohort", id });
   revalidatePath("/admin/settings");
-}
-
-/** Bulk-approve several pending items of one kind from the review queue. */
-export async function bulkApproveAction(fd: FormData) {
-  const { user: me } = await requireAdmin();
-  const kind = str(fd.get("kind"));
-  const ids = fd.getAll("ids").map(String).filter(Boolean);
-  if (!ids.length) return;
-  const s = await getSettings();
-  if (kind === "checkin") {
-    const rows = await db
-      .select()
-      .from(attendanceCheckin)
-      .where(and(inArray(attendanceCheckin.id, ids), eq(attendanceCheckin.status, "pending")));
-    for (const c of rows) {
-      await db
-        .update(attendanceCheckin)
-        .set({ status: "approved", reviewedBy: me.id, reviewedAt: new Date() })
-        .where(eq(attendanceCheckin.id, c.id));
-      await awardPoints(c.userId, s.points.checkin, `Attendance week of ${prettyDate(c.weekOf, "MMM d")}`, "checkin");
-      if (c.daysLate === 0) await awardPoints(c.userId, s.points.onTimeWeek, "On time all week", "checkin");
-      await notify(c.userId, "Check-in approved 🔥", `Week of ${prettyDate(c.weekOf, "MMM d")}`, "/school#attendance");
-    }
-    await audit(me.id, "checkin.bulk_approve", undefined, { count: rows.length });
-  }
-  revalidatePath("/admin", "layout");
 }

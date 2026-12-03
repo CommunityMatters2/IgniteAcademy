@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Link2, Plus, Search, Trash2 } from "lucide-react";
 import { AdminForm } from "@/components/admin/admin-forms";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, SubmitButton, Switch, Textarea } from "@/components/ui/form";
 import { saveFormAction } from "@/actions/admin";
-import type { FormField, FormFieldType } from "@/db/schema";
+import type { FormField, FormFieldType, FormLink } from "@/db/schema";
 
 const TYPES: { value: FormFieldType; label: string }[] = [
   { value: "text", label: "Short answer" },
@@ -51,22 +51,98 @@ const TEMPLATES: Record<string, { title: string; description: string; fields: Fo
   },
 };
 
+type PickStudent = { id: string; name: string; cohortId: string | null; school: string | null };
+
+function StudentPicker({
+  students,
+  cohorts,
+  selected,
+  onChange,
+}: {
+  students: PickStudent[];
+  cohorts: { id: string; name: string }[];
+  selected: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const [q, setQ] = useState("");
+  const set = new Set(selected);
+  const shown = students.filter((s) => `${s.name} ${s.school ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const toggle = (id: string) => onChange(set.has(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+  return (
+    <div className="space-y-2 rounded-2xl border border-border bg-surface-2 p-3">
+      {selected.map((id) => (
+        <input key={id} type="hidden" name="recipientIds" value={id} />
+      ))}
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-semibold">
+          {selected.length} student{selected.length === 1 ? "" : "s"} selected
+        </p>
+        <div className="flex gap-1">
+          <Button type="button" size="sm" variant="ghost" onClick={() => onChange([...new Set([...selected, ...shown.map((s) => s.id)])])}>
+            Select {q ? "shown" : "all"}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => onChange([])} disabled={!selected.length}>
+            Clear
+          </Button>
+        </div>
+      </div>
+      {cohorts.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {cohorts.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => onChange([...new Set([...selected, ...students.filter((s) => s.cohortId === c.id).map((s) => s.id)])])}
+              className="rounded-full border border-dashed border-border px-2.5 py-1 text-xs text-muted hover:text-fg"
+            >
+              + {c.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search students…" className="h-10 bg-surface pl-9 text-sm" />
+      </div>
+      <ul className="max-h-64 space-y-0.5 overflow-y-auto">
+        {shown.map((s) => (
+          <li key={s.id}>
+            <label className="flex cursor-pointer items-center gap-3 rounded-xl px-2 py-2 hover:bg-surface">
+              <input type="checkbox" checked={set.has(s.id)} onChange={() => toggle(s.id)} className="size-4 accent-[var(--brand)]" />
+              <span className="min-w-0 flex-1 truncate text-sm">{s.name}</span>
+              {s.school && <span className="hidden truncate text-xs text-muted sm:block">{s.school}</span>}
+            </label>
+          </li>
+        ))}
+        {!shown.length && <li className="px-2 py-2 text-sm text-muted">No students match.</li>}
+      </ul>
+    </div>
+  );
+}
+
 export function FormBuilder({
   initial,
   cohorts,
+  students,
 }: {
   initial?: {
     id: string;
     title: string;
     description: string | null;
     fields: FormField[];
+    links: FormLink[];
     requireSignature: boolean;
     audience: string;
+    recipientIds: string[];
     dueDate: string | null;
     status: string;
   };
   cohorts: { id: string; name: string }[];
+  students: PickStudent[];
 }) {
+  const [links, setLinks] = useState<FormLink[]>(initial?.links ?? []);
+  const [audience, setAudience] = useState(initial?.audience ?? "all");
+  const [recipients, setRecipients] = useState<string[]>(initial?.recipientIds ?? []);
   const [fields, setFields] = useState<FormField[]>(initial?.fields ?? [newField()]);
   const [title, setTitle] = useState(initial?.title ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
@@ -87,6 +163,7 @@ export function FormBuilder({
     <AdminForm action={saveFormAction} className="space-y-6">
       {initial && <input type="hidden" name="id" value={initial.id} />}
       <input type="hidden" name="fields" value={JSON.stringify(fields)} />
+      <input type="hidden" name="links" value={JSON.stringify(links)} />
 
       {!initial && (
         <div className="flex flex-wrap items-center gap-2">
@@ -118,6 +195,50 @@ export function FormBuilder({
         <Field label="Description / instructions">
           <Textarea name="description" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
+      </div>
+
+      <div className="space-y-3">
+        <div>
+          <p className="font-display text-lg font-semibold">Links</p>
+          <p className="text-sm text-muted">
+            Add a link students must open, like an online waiver. It shows as a button at the top of the form.
+          </p>
+        </div>
+        {links.map((l, i) => (
+          <div key={i} className="space-y-2 rounded-2xl border border-border bg-surface-2 p-3">
+            <div className="flex gap-2">
+              <Input
+                value={l.label}
+                onChange={(e) => setLinks((ls) => ls.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))}
+                placeholder="Button text, e.g. Sign the Sky Zone waiver"
+                className="h-11 flex-1 bg-surface text-sm"
+                maxLength={120}
+              />
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="danger-ghost"
+                className="mt-1.5"
+                onClick={() => setLinks((ls) => ls.filter((_, j) => j !== i))}
+                aria-label="Remove link"
+              >
+                <Trash2 />
+              </Button>
+            </div>
+            <Input
+              value={l.url}
+              onChange={(e) => setLinks((ls) => ls.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)))}
+              placeholder="Paste the link: https://…"
+              inputMode="url"
+              className="h-11 bg-surface text-sm"
+            />
+          </div>
+        ))}
+        {links.length < 10 && (
+          <Button type="button" variant="outline" size="sm" onClick={() => setLinks((ls) => [...ls, { label: "", url: "" }])}>
+            <Link2 /> Add a link
+          </Button>
+        )}
       </div>
 
       <div className="space-y-3">
@@ -204,11 +325,12 @@ export function FormBuilder({
         </label>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Who fills it out">
-            <Select name="audience" defaultValue={initial?.audience ?? "all"}>
+            <Select name="audience" value={audience} onChange={(e) => setAudience(e.target.value)}>
               <option value="all">All students</option>
+              <option value="selected">Specific students…</option>
               {cohorts.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  Group: {c.name}
                 </option>
               ))}
             </Select>
@@ -217,6 +339,9 @@ export function FormBuilder({
             <Input name="dueDate" type="date" defaultValue={initial?.dueDate ?? ""} />
           </Field>
         </div>
+        {audience === "selected" && (
+          <StudentPicker students={students} cohorts={cohorts} selected={recipients} onChange={setRecipients} />
+        )}
         <Field label="Status">
           <Select name="status" defaultValue={initial?.status ?? "draft"}>
             <option value="draft">Draft (hidden)</option>
@@ -224,7 +349,15 @@ export function FormBuilder({
             <option value="closed">Closed</option>
           </Select>
         </Field>
-        <Switch name="notify" label="Notify students when published" description="In-app notification + email." />
+        <Switch
+          name="notify"
+          label="Notify students when published"
+          description={
+            audience === "selected"
+              ? `In-app notification + email to the ${recipients.length} selected student${recipients.length === 1 ? "" : "s"} only.`
+              : "In-app notification + email to everyone this form is assigned to."
+          }
+        />
       </div>
       <SubmitButton block size="lg">
         Save form

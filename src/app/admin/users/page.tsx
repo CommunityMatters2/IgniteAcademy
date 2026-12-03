@@ -15,6 +15,7 @@ export const metadata: Metadata = { title: "Students & staff" };
 
 const FILTERS = [
   { key: "all", label: "All" },
+  { key: "active", label: "Active students" },
   { key: "eligible", label: "Eligible" },
   { key: "needs_action", label: "Needs action" },
   { key: "on_hold", label: "On hold" },
@@ -22,6 +23,16 @@ const FILTERS = [
   { key: "paused", label: "Paused" },
   { key: "staff", label: "Staff" },
 ];
+
+const FILTER_HELP: Record<string, string> = {
+  active: "Every student whose account isn't paused, including those who haven't activated yet.",
+  eligible: "Meeting every requirement: approved report card, enough verified weekly check-ins, and counselor info.",
+  needs_action:
+    "Missing at least one requirement (listed under each name). Open a student to see each item and send them a reminder.",
+  on_hold:
+    "Not eligible right now: an approved report card shows a failing class, or staff put them on hold. Open a student and use “Take off hold” to clear it.",
+  paused: "Paused accounts are locked and can't log in. Open one and press “Re-activate” to unlock it.",
+};
 
 export default async function UsersPage({ searchParams }: PageProps<"/admin/users">) {
   await requireAdmin();
@@ -40,7 +51,9 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
       case "eligible":
       case "needs_action":
       case "on_hold":
-        return u.role === "student" && !u.banned && u.onboardedAt && e?.status === filter;
+        return (u.role ?? "student") === "student" && !u.banned && e?.status === filter;
+      case "active":
+        return (u.role ?? "student") === "student" && !u.banned;
       case "pending":
         return !u.onboardedAt && u.role === "student";
       case "paused":
@@ -118,6 +131,11 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
         ))}
       </div>
 
+      {FILTER_HELP[filter] && (
+        <p className="mb-4 rounded-2xl bg-surface-2 px-4 py-3 text-sm text-muted">
+          <b className="text-fg">{rows.length} shown.</b> {FILTER_HELP[filter]}
+        </p>
+      )}
       {rows.length ? (
         <Card className="divide-y divide-border p-0">
           {rows.map((u) => {
@@ -131,16 +149,27 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
                   <p className="truncate text-xs text-muted">
                     {[u.gradeLevel, u.school].filter(Boolean).join(" · ") || u.email}
                   </p>
+                  {e && !u.banned && (u.role ?? "student") === "student" && e.status !== "eligible" && (
+                    <p className={cn("truncate text-xs font-medium", e.status === "on_hold" ? "text-danger" : "text-gold")}>
+                      {e.overridden
+                        ? `Set by staff${e.note ? `: ${e.note}` : ""}`
+                        : `${e.status === "on_hold" ? "Failing" : "Missing"}: ${e.checks
+                            .filter((c) => (e.status === "on_hold" ? c.state === "failed" : c.state !== "done"))
+                            .map((c) => `${c.label}${c.state === "pending" ? " (in review)" : ""}`)
+                            .join(", ")}`}
+                    </p>
+                  )}
                 </div>
                 <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
                   {u.banned ? (
                     <Pill tone="red">Paused</Pill>
                   ) : u.role !== "student" ? (
                     <Pill tone="blue">{u.role}</Pill>
-                  ) : !u.onboardedAt ? (
-                    <Pill>Not activated</Pill>
                   ) : (
-                    status && <Pill tone={status.tone}>{status.label}</Pill>
+                    <>
+                      {!u.onboardedAt && <Pill>Not activated</Pill>}
+                      {status && <Pill tone={status.tone}>{status.label}</Pill>}
+                    </>
                   )}
                 </div>
                 <ChevronRight className="size-4 shrink-0 text-muted" />

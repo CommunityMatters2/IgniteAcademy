@@ -122,6 +122,8 @@ export const profile = pgTable("profile", {
   cohortId: text("cohort_id").references(() => cohort.id, { onDelete: "set null" }),
   /** Admin override of computed eligibility: "eligible" | "on_hold" | null */
   eligibilityOverride: text("eligibility_override"),
+  /** Staff note explaining an override (e.g. why a student is on hold). Shown to the student. */
+  eligibilityNote: text("eligibility_note"),
   onboardedAt: timestamp("onboarded_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -175,6 +177,9 @@ export const grade = pgTable("grade", {
   passing: boolean("passing").notNull().default(true),
 });
 
+export type CheckinDayStatus = "on_time" | "late" | "absent" | "no_school";
+export type CheckinDay = { date: string; status: CheckinDayStatus };
+
 export const attendanceCheckin = pgTable(
   "attendance_checkin",
   {
@@ -185,8 +190,16 @@ export const attendanceCheckin = pgTable(
     weekOf: date("week_of").notNull(),
     proofKey: text("proof_key"),
     contentType: text("content_type"),
-    daysPresent: integer("days_present").notNull().default(5),
+    /** What the student reported (computed from `days` when present). */
+    daysPresent: integer("days_present").notNull().default(0),
     daysLate: integer("days_late").notNull().default(0),
+    /** Per-day report, Mon–Fri: "on_time" | "late" | "absent" | "no_school" | "future". Null for legacy check-ins. */
+    days: jsonb("days").$type<CheckinDay[]>(),
+    /** What staff confirmed from the school record/proof when approving. Points & eligibility use these. */
+    verifiedPresent: integer("verified_present"),
+    verifiedLate: integer("verified_late"),
+    /** True when staff found the proof didn't match what the student reported. */
+    mismatch: boolean("mismatch").notNull().default(false),
     note: text("note"),
     status: text("status").$type<ReviewStatus>().notNull().default("pending"),
     reviewNote: text("review_note"),
@@ -406,6 +419,7 @@ export const ideaVote = pgTable(
 /* ───────────────────────── Paperless forms ───────────────────────── */
 
 export type FormFieldType = "text" | "textarea" | "choice" | "checkbox" | "date";
+export type FormLink = { label: string; url: string };
 export type FormField = {
   id: string;
   type: FormFieldType;
@@ -420,8 +434,12 @@ export const form = pgTable("form", {
   description: text("description"),
   fields: jsonb("fields").$type<FormField[]>().notNull().default(sql`'[]'::jsonb`),
   requireSignature: boolean("require_signature").notNull().default(false),
-  /** "all" or a cohort id */
+  /** "all", "selected" (only `recipientIds`), or a cohort id */
   audience: text("audience").notNull().default("all"),
+  /** Student ids when audience = "selected". */
+  recipientIds: jsonb("recipient_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  /** Links shown at the top of the form (e.g. an online waiver to complete). */
+  links: jsonb("links").$type<FormLink[]>().notNull().default(sql`'[]'::jsonb`),
   dueDate: date("due_date"),
   status: text("status").$type<"draft" | "published" | "closed">().notNull().default("draft"),
   createdBy: text("created_by"),

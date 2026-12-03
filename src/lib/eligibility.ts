@@ -7,11 +7,14 @@ import { getSettings, type ProgramSettings } from "@/lib/settings";
 
 export type EligibilityStatus = "eligible" | "needs_action" | "on_hold";
 export type CheckState = "done" | "pending" | "missing" | "failed";
-export type Check = { key: string; label: string; state: CheckState; hint: string; href: string };
-export type Eligibility = { status: EligibilityStatus; checks: Check[]; overridden: boolean };
+/** `href` is the student's page; `adminHref` is where staff go to act on it. */
+export type Check = { key: string; label: string; state: CheckState; hint: string; href: string; adminHref: string; adminHint: string };
+export type Eligibility = { status: EligibilityStatus; checks: Check[]; overridden: boolean; note: string | null };
 
 type Inputs = {
-  profile: { counselorEmail: string | null; counselorName: string | null; eligibilityOverride: string | null } | undefined;
+  profile:
+    | { counselorEmail: string | null; counselorName: string | null; eligibilityOverride: string | null; eligibilityNote: string | null }
+    | undefined;
   latestCard: { status: string; allPassing: boolean | null } | undefined;
   checkins: { status: string }[];
   currentTermName: string | null;
@@ -38,7 +41,25 @@ export function evaluate(i: Inputs, s: ProgramSettings): Eligibility {
       state = "done";
       hint = "Approved. Great work!";
     }
-    checks.push({ key: "report", label: "Report card", state, hint, href: "/school" });
+    const adminHint =
+      state === "pending"
+        ? "Waiting for staff review — open the review queue."
+        : state === "failed"
+          ? "Approved report card shows a class not passing."
+          : state === "done"
+            ? "Approved for this grading period."
+            : c?.status === "rejected"
+              ? "Sent back — waiting for the student to re-upload."
+              : `No report card uploaded${termLabel}.`;
+    checks.push({
+      key: "report",
+      label: "Report card",
+      state,
+      hint,
+      href: "/school",
+      adminHref: state === "pending" ? "/admin/reviews?tab=cards" : "#school-records",
+      adminHint,
+    });
   }
 
   {
@@ -55,6 +76,8 @@ export function evaluate(i: Inputs, s: ProgramSettings): Eligibility {
           ? `${approved} approved check-ins in the last 4 weeks.`
           : `${approved}/${s.minCheckins} approved weekly check-ins in the last 4 weeks.`,
       href: "/school#attendance",
+      adminHref: pending ? "/admin/reviews?tab=checkins" : "#attendance",
+      adminHint: `${approved}/${s.minCheckins} verified weekly check-ins in the last 4 weeks${pending ? ` · ${pending} waiting for review` : ""}.`,
     });
   }
 
@@ -66,17 +89,19 @@ export function evaluate(i: Inputs, s: ProgramSettings): Eligibility {
       state: ok ? "done" : "missing",
       hint: ok ? "Counselor contact on file." : "Add your guidance counselor's name and email.",
       href: "/me/profile",
+      adminHref: "#counselor",
+      adminHint: ok ? "Counselor contact on file." : "No counselor name/email — you can add it with “Edit info”.",
     });
   }
 
   const override = i.profile?.eligibilityOverride;
   if (override === "eligible" || override === "on_hold") {
-    return { status: override, checks, overridden: true };
+    return { status: override, checks, overridden: true, note: i.profile?.eligibilityNote ?? null };
   }
   let status: EligibilityStatus = "eligible";
   if (checks.some((c) => c.state === "failed")) status = "on_hold";
   else if (checks.some((c) => c.state !== "done")) status = "needs_action";
-  return { status, checks, overridden: false };
+  return { status, checks, overridden: false, note: null };
 }
 
 async function loadContext() {

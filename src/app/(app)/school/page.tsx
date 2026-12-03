@@ -46,13 +46,18 @@ export default async function SchoolPage({ searchParams }: PageProps<"/school">)
   const thisWeek = weekOf(zonedToday().iso);
   const byWeek = new Map(checkins.map((c) => [c.weekOf, c]));
   const recentWeeks = Array.from({ length: 8 }, (_, i) => addDaysIso(thisWeek, -7 * (7 - i)));
+  const today = zonedToday().iso;
   const weekOptions = Array.from({ length: 4 }, (_, i) => {
     const w = addDaysIso(thisWeek, -7 * i);
     const c = byWeek.get(w);
     return {
       value: w,
       label: `${i === 0 ? "This week" : i === 1 ? "Last week" : `Week of ${prettyDate(w, "MMM d")}`}${c ? ` · ${reviewLabel(c.status)}` : ""}`,
-      disabled: c?.status === "approved",
+      disabled: c?.status === "approved" || c?.status === "pending",
+      days: Array.from({ length: 5 }, (_, d) => {
+        const date = addDaysIso(w, d);
+        return { date, label: prettyDate(date, "EEE M/d"), future: date > today };
+      }),
     };
   });
   const verification = verifications[0];
@@ -159,7 +164,7 @@ export default async function SchoolPage({ searchParams }: PageProps<"/school">)
             key={`checkin-${sp.add}`}
             defaultOpen={sp.add === "checkin"}
             title="Weekly check-in"
-            description="Show you're going to school and on time."
+            description="Report each school day and add proof from your school. Staff verify every check-in."
             trigger={
               <Button size="sm">
                 <CalendarCheck /> Check in
@@ -186,7 +191,7 @@ export default async function SchoolPage({ searchParams }: PageProps<"/school">)
             <p className="font-display text-xl font-bold">
               {streak} week{streak === 1 ? "" : "s"} streak
             </p>
-            <p className="text-sm text-muted">Check in every week to keep it going.</p>
+            <p className="text-sm text-muted">Check in every week with proof from your school. Staff verify every check-in.</p>
           </div>
         </div>
         <div className="mt-5 grid grid-cols-8 gap-1.5">
@@ -195,7 +200,7 @@ export default async function SchoolPage({ searchParams }: PageProps<"/school">)
             const tone = !c
               ? "bg-surface-2"
               : c.status === "approved"
-                ? c.daysLate === 0
+                ? (c.verifiedLate ?? c.daysLate) === 0
                   ? "bg-brand"
                   : "bg-brand/60"
                 : c.status === "pending"
@@ -216,6 +221,12 @@ export default async function SchoolPage({ searchParams }: PageProps<"/school">)
           <span className="flex items-center gap-1"><i className="size-2.5 rounded-sm bg-danger" />Needs redo</span>
         </div>
       </Card>
+      {checkins.filter((c) => c.status === "approved" && c.mismatch).slice(0, 2).map((c) => (
+        <p key={c.id} className="mt-3 rounded-2xl bg-gold-soft px-4 py-3 text-sm">
+          Week of {prettyDate(c.weekOf, "MMM d")}: staff corrected this to {c.verifiedPresent} day(s) at school, {c.verifiedLate} late, based
+          on your school record.{c.reviewNote ? ` ${c.reviewNote}` : ""}
+        </p>
+      ))}
       {checkins.filter((c) => c.status === "rejected" && c.reviewNote).slice(0, 2).map((c) => (
         <p key={c.id} className="mt-3 rounded-2xl bg-danger-soft px-4 py-3 text-sm text-danger">
           Week of {prettyDate(c.weekOf, "MMM d")}: {c.reviewNote}

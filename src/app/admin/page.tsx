@@ -70,10 +70,10 @@ export default async function AdminDashboard() {
       </section>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Active students" value={students.length} tone="blue" icon={<Users />} hint={notActivated ? `${notActivated} not activated yet` : "All activated"} />
-        <Stat label="Eligible" value={counts.eligible} tone="green" icon={<BadgeCheck />} hint={`${students.length ? Math.round((counts.eligible / students.length) * 100) : 0}% of students`} />
-        <Stat label="Needs action" value={counts.needs_action} tone="gold" icon={<AlertTriangle />} hint="Missing a requirement" />
-        <Stat label="On hold" value={counts.on_hold} tone="red" icon={<PauseCircle />} hint="Not eligible right now" />
+        <Stat href="/admin/users?f=active" label="Active students" value={students.length} tone="blue" icon={<Users />} hint={notActivated ? `${notActivated} not activated yet` : "All activated"} />
+        <Stat href="/admin/users?f=eligible" label="Eligible" value={counts.eligible} tone="green" icon={<BadgeCheck />} hint={`${students.length ? Math.round((counts.eligible / students.length) * 100) : 0}% of students`} />
+        <Stat href="/admin/users?f=needs_action" label="Needs action" value={counts.needs_action} tone="gold" icon={<AlertTriangle />} hint="Missing a requirement" />
+        <Stat href="/admin/users?f=on_hold" label="On hold" value={counts.on_hold} tone="red" icon={<PauseCircle />} hint="Not eligible right now" />
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">

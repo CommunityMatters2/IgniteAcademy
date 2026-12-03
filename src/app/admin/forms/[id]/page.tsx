@@ -2,14 +2,17 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { desc, eq } from "drizzle-orm";
-import { ArrowLeft, Download, Trash2 } from "lucide-react";
+import { ArrowLeft, BellRing, Download, Trash2 } from "lucide-react";
+import { AdminForm } from "@/components/admin/admin-forms";
+import { SubmitButton } from "@/components/ui/form";
 import { FormBuilder } from "@/components/admin/form-builder";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, EmptyState, PageHeader, Pill, SectionTitle } from "@/components/ui/primitives";
 import { Sheet } from "@/components/ui/sheet";
 import { db } from "@/db";
 import { form, formResponse, user } from "@/db/schema";
-import { deleteFormAction } from "@/actions/admin";
+import { deleteFormAction, remindFormAction } from "@/actions/admin";
+import { audienceLabel, isAssigned } from "@/lib/forms";
 import { getCohorts, getStudents } from "@/lib/admin-data";
 import { prettyDate } from "@/lib/dates";
 import { requireAdmin } from "@/lib/session";
@@ -32,8 +35,11 @@ export default async function FormDetail({ params }: PageProps<"/admin/forms/[id
     getStudents(),
   ]);
   const assigned = students.filter(
-    (s) => s.role === "student" && !s.banned && s.onboardedAt && (f.audience === "all" || s.cohortId === f.audience),
+    (s) => (s.role ?? "student") === "student" && !s.banned && isAssigned(f, s),
   );
+  const pickable = students
+    .filter((s) => (s.role ?? "student") === "student" && !s.banned)
+    .map((s) => ({ id: s.id, name: s.name, cohortId: s.cohortId, school: s.school }));
   const done = new Set(responses.map((r) => r.r.userId));
   const missing = assigned.filter((s) => !done.has(s.id));
 
@@ -44,7 +50,7 @@ export default async function FormDetail({ params }: PageProps<"/admin/forms/[id
       </Link>
       <PageHeader
         title={f.title}
-        subtitle={`${responses.length} of ${assigned.length} assigned students responded`}
+        subtitle={`${audienceLabel(f, cohorts)} · ${responses.filter((r) => assigned.some((a) => a.id === r.r.userId)).length} of ${assigned.length} responded`}
         action={
           <div className="flex gap-2">
             <a href={`/admin/forms/${f.id}/export`} className={buttonVariants({ size: "sm", variant: "secondary" })}>
@@ -66,11 +72,14 @@ export default async function FormDetail({ params }: PageProps<"/admin/forms/[id
           <Card>
             <FormBuilder
               cohorts={cohorts}
+              students={pickable}
               initial={{
                 id: f.id,
                 title: f.title,
                 description: f.description,
                 fields: f.fields,
+                links: f.links,
+                recipientIds: f.recipientIds,
                 requireSignature: f.requireSignature,
                 audience: f.audience,
                 dueDate: f.dueDate,
@@ -114,7 +123,19 @@ export default async function FormDetail({ params }: PageProps<"/admin/forms/[id
           </div>
           {f.status === "published" && missing.length > 0 && (
             <div>
-              <SectionTitle className="mt-0">Still waiting on · {missing.length}</SectionTitle>
+              <SectionTitle
+                className="mt-0"
+                action={
+                  <AdminForm action={remindFormAction}>
+                    <input type="hidden" name="id" value={f.id} />
+                    <SubmitButton size="sm" variant="secondary" pendingText="Sending…">
+                      <BellRing /> Remind them
+                    </SubmitButton>
+                  </AdminForm>
+                }
+              >
+                Still waiting on · {missing.length}
+              </SectionTitle>
               <div className="flex flex-wrap gap-1.5">
                 {missing.map((s) => (
                   <Link key={s.id} href={`/admin/users/${s.id}`}>

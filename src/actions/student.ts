@@ -24,14 +24,17 @@ import {
   term,
   tutorSession,
   user,
+  type CheckinDay,
+  type CheckinDayStatus,
 } from "@/db/schema";
 import { requireStudent, requireUser } from "@/lib/session";
 import { saveFile, deleteStoredFile, UploadError, validateUpload } from "@/lib/storage";
 import { trySendEmail } from "@/lib/email";
 import { appUrl } from "@/lib/env";
-import { formatMinutes, weekOf, zonedDateTime, zonedTime, zonedToday } from "@/lib/dates";
+import { addDaysIso, formatMinutes, prettyDate, weekOf, zonedDateTime, zonedTime, zonedToday } from "@/lib/dates";
 import { checkLocation, getOpenToday, maybeAwardVisitPoints, visitMinutes } from "@/lib/clock";
 import { getSettings } from "@/lib/settings";
+import { isAssigned } from "@/lib/forms";
 import type { ActionState } from "@/lib/utils";
 
 const str = (v: FormDataEntryValue | null) => (typeof v === "string" ? v.trim() : "");
@@ -174,27 +177,48 @@ export async function submitReportCardAction(_: ActionState, fd: FormData): Prom
   return { ok: true, message: "Report card sent for review. 🙌" };
 }
 
+const DAY_STATUSES = ["on_time", "late", "absent", "no_school"] as const;
+
 export async function submitCheckinAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const { user: me } = await requireStudent();
   try {
-    const week = weekOf(str(fd.get("weekOf")) || zonedToday().iso);
-    if (week > weekOf(zonedToday().iso)) return { error: "You can't check in for a future week." };
-    const daysPresent = z.coerce.number().int().min(0).max(7).parse(fd.get("daysPresent"));
-    const daysLate = z.coerce.number().int().min(0).max(7).parse(fd.get("daysLate"));
-    if (daysLate > daysPresent) return { error: "Late days can't be more than days present." };
+    const today = zonedToday().iso;
+    const week = weekOf(str(fd.get("weekOf")) || today);
+    if (week > weekOf(today)) return { error: "You can't check in for a future week." };
+    if (week < addDaysIso(weekOf(today), -21)) return { error: "That week is too far back. Pick one of the last 4 weeks." };
+    if (fd.get("attest") !== "on") return { error: "Confirm that your check-in is true and matches your school record." };
+
+    const days: CheckinDay[] = [];
+    for (let i = 0; i < 5; i++) {
+      const date = addDaysIso(week, i);
+      if (date > today) continue;
+      const v = str(fd.get(`day_${date}`));
+      if (!DAY_STATUSES.includes(v as CheckinDayStatus)) {
+        return { error: `Pick how ${prettyDate(date, "EEEE")} went (on time, late, absent or no school).` };
+      }
+      days.push({ date, status: v as CheckinDayStatus });
+    }
+    if (!days.length) return { error: "There are no school days to report for that week yet." };
+    const daysPresent = days.filter((d) => d.status === "on_time" || d.status === "late").length;
+    const daysLate = days.filter((d) => d.status === "late").length;
     const file = validateUpload(fd.get("proof") as File | null)!;
 
     const existing = await db.query.attendanceCheckin.findFirst({
       where: and(eq(attendanceCheckin.userId, me.id), eq(attendanceCheckin.weekOf, week)),
     });
     if (existing?.status === "approved") return { error: "That week is already approved. ✅" };
+    if (existing?.status === "pending") return { error: "That week is already waiting for review." };
 
     const saved = await saveFile(file, `u/${me.id}/attendance`);
     const values = {
       proofKey: saved.key,
       contentType: saved.contentType,
+      days,
       daysPresent,
       daysLate,
+      verifiedPresent: null,
+      verifiedLate: null,
+      mismatch: false,
       note: opt(fd.get("note")),
       status: "pending" as const,
       reviewNote: null,
@@ -212,7 +236,7 @@ export async function submitCheckinAction(_: ActionState, fd: FormData): Promise
   }
   revalidatePath("/school");
   revalidatePath("/home");
-  return { ok: true, message: "Check-in submitted. Keep that streak alive! 🔥" };
+  return { ok: true, message: "Check-in sent. Staff will verify it with your proof. 🔥" };
 }
 
 /* ───────────────────────── Clock in / out ───────────────────────── */
@@ -386,7 +410,7 @@ export async function submitFormAction(_: ActionState, fd: FormData): Promise<Ac
   const { user: me, profile: p } = await requireStudent();
   const f = await db.query.form.findFirst({ where: eq(form.id, str(fd.get("formId"))) });
   if (!f || f.status !== "published") return { error: "This form isn't open." };
-  if (f.audience !== "all" && f.audience !== p.cohortId) return { error: "This form isn't assigned to you." };
+  if (!isAssigned(f, { id: me.id, cohortId: p.cohortId })) return { error: "This form isn't assigned to you." };
 
   const answers: Record<string, string | boolean> = {};
   for (const field of f.fields) {

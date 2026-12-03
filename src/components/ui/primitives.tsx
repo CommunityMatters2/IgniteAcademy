@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 
 export function Card({ className, ...props }: React.ComponentProps<"div">) {
@@ -53,13 +54,15 @@ export function SectionTitle({
   children,
   action,
   className,
+  id,
 }: {
   children: React.ReactNode;
   action?: React.ReactNode;
   className?: string;
+  id?: string;
 }) {
   return (
-    <div className={cn("mb-3 mt-8 flex items-center justify-between", className)}>
+    <div id={id} className={cn("mb-3 mt-8 flex items-center justify-between", className)}>
       <h2 className="font-display text-lg font-semibold tracking-tight">{children}</h2>
       {action}
     </div>
@@ -151,6 +154,7 @@ export function Stat({
   tone = "neutral",
   icon,
   className,
+  href,
 }: {
   label: string;
   value: React.ReactNode;
@@ -158,10 +162,19 @@ export function Stat({
   tone?: keyof typeof statTone;
   icon?: React.ReactNode;
   className?: string;
+  /** Makes the whole tile a link. */
+  href?: string;
 }) {
   const t = statTone[tone];
-  return (
-    <Card className={cn("relative overflow-hidden p-4 sm:p-5", t.wash, className)}>
+  const card = (
+    <Card
+      className={cn(
+        "relative h-full overflow-hidden p-4 sm:p-5",
+        t.wash,
+        href && "transition-transform group-hover:-translate-y-0.5 group-hover:shadow-lg group-focus-visible:ring-4 group-focus-visible:ring-brand-soft",
+        className,
+      )}
+    >
       <span aria-hidden className={cn("absolute inset-x-0 top-0 h-1", t.bar)} />
       <div className="flex items-start justify-between gap-2">
         <Eyebrow className="text-fg/70">{label}</Eyebrow>
@@ -171,6 +184,14 @@ export function Stat({
       </div>
       <p className={cn("mt-2 font-display text-4xl font-extrabold tracking-tight tabular-nums", t.text)}>{value}</p>
       {hint && <p className="mt-1 text-xs font-medium text-muted">{hint}</p>}
+      {href && <span className="mt-1 block text-xs font-semibold text-fg/70 group-hover:underline">View list →</span>}
     </Card>
+  );
+  return href ? (
+    <Link href={href} className="group block rounded-3xl outline-none">
+      {card}
+    </Link>
+  ) : (
+    card
   );
 }

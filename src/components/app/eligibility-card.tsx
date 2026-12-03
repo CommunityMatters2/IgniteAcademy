@@ -45,7 +45,13 @@ export function ProgressRing({ value, color, size = 84 }: { value: number; color
   );
 }
 
-export function EligibilityCard({ eligibility }: { eligibility: Eligibility }) {
+const staffCopy = {
+  eligible: "Meeting every IGNITE requirement.",
+  needs_action: "Missing a requirement. Click an item below to act on it.",
+  on_hold: "Not eligible right now. A report card shows a failing class, or staff put them on hold.",
+};
+
+export function EligibilityCard({ eligibility, staff = false }: { eligibility: Eligibility; staff?: boolean }) {
   const meta = statusCopy[eligibility.status];
   const done = eligibility.checks.filter((c) => c.state === "done").length;
   const total = eligibility.checks.length || 1;
@@ -64,18 +70,24 @@ export function EligibilityCard({ eligibility }: { eligibility: Eligibility }) {
           </span>
         </div>
         <div className="min-w-0">
-          <p className="text-[11px] font-semibold tracking-[0.14em] text-muted uppercase">IGNITE status</p>
+          <p className="text-[11px] font-semibold tracking-[0.14em] text-muted uppercase">{staff ? "Program status" : "IGNITE status"}</p>
           <p className="font-display text-2xl font-bold tracking-tight" style={{ color: meta.color }}>
             {meta.title}
           </p>
-          <p className="text-sm text-muted">{eligibility.overridden ? "Set by program staff." : meta.body}</p>
+          <p className="text-sm text-muted">
+            {eligibility.overridden
+              ? `Set by program staff${eligibility.note ? `: ${eligibility.note}` : "."}`
+              : staff
+                ? staffCopy[eligibility.status]
+                : meta.body}
+          </p>
         </div>
       </div>
       <ul className="mt-5 space-y-1">
         {eligibility.checks.map((c) => (
           <li key={c.key}>
             <Link
-              href={c.href}
+              href={staff ? c.adminHref : c.href}
               className="flex items-center gap-3 rounded-2xl px-2 py-2.5 transition-colors hover:bg-surface-2"
             >
               <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full", stateClass[c.state])}>
@@ -83,7 +95,7 @@ export function EligibilityCard({ eligibility }: { eligibility: Eligibility }) {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-[15px] font-semibold">{c.label}</span>
-                <span className="block truncate text-xs text-muted">{c.hint}</span>
+                <span className={cn("block text-xs text-muted", !staff && "truncate")}>{staff ? c.adminHint : c.hint}</span>
               </span>
               <ChevronRight className="size-4 text-muted" />
             </Link>

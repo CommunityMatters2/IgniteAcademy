@@ -2,13 +2,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { desc, eq } from "drizzle-orm";
-import { ArrowLeft, Eye, FileText, KeyRound, Mail, Pause, Play, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, BellRing, Eye, FileText, KeyRound, Mail, Pause, Pencil, Play, ShieldCheck, ShieldOff, Trash2, Undo2 } from "lucide-react";
 import { AdminForm } from "@/components/admin/admin-forms";
 import { StudentClockSummary } from "@/components/admin/student-clock";
 import { EligibilityCard } from "@/components/app/eligibility-card";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select, SubmitButton } from "@/components/ui/form";
+import { Field, Input, Select, SubmitButton, Textarea } from "@/components/ui/form";
 import { Card, Eyebrow, Pill, SectionTitle, reviewLabel, reviewTone } from "@/components/ui/primitives";
 import { Sheet } from "@/components/ui/sheet";
 import { db } from "@/db";
@@ -27,8 +27,11 @@ import {
   awardBadgeAction,
   banUserAction,
   impersonateAction,
+  remindStudentAction,
   removeUserAction,
   resendInviteAction,
+  setEligibilityAction,
+  updateStudentInfoAction,
   sendCounselorVerificationAction,
   sendResetAction,
   unbanUserAction,
@@ -134,7 +137,7 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
             ) : (
               <Sheet
                 title={`Pause ${u.name.split(" ")[0]}'s account?`}
-                description="They'll be signed out and can't log in until re-activated. Their data is kept."
+                description="Pausing LOCKS the account: they're signed out and can't log in at all until you re-activate it. Their data is kept. If they should still be able to log in but aren't eligible for IGNITE right now, use “Put on hold” instead."
                 trigger={
                   <Button size="sm" variant="secondary">
                     <Pause /> Pause
@@ -157,10 +160,170 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
 
       <div className="grid gap-6 lg:grid-cols-5">
         <div className="space-y-6 lg:col-span-3">
-          {isStudent && <EligibilityCard eligibility={elig} />}
+          {isStudent && (
+            <div className="space-y-3">
+              <EligibilityCard eligibility={elig} staff />
+              <Card className="space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  {elig.status === "on_hold" ? (
+                    <Sheet
+                      title={`Take ${u.name.split(" ")[0]} off hold?`}
+                      description="Marks them eligible now, even if a requirement is still missing. They'll get a notification."
+                      trigger={
+                        <Button size="sm">
+                          <ShieldCheck /> Take off hold
+                        </Button>
+                      }
+                    >
+                      <AdminForm action={setEligibilityAction} className="space-y-4">
+                        <input type="hidden" name="userId" value={u.id} />
+                        <input type="hidden" name="mode" value="release" />
+                        <Field label="Note to student (optional)">
+                          <Input name="note" placeholder="e.g. Grades are back up. Welcome back!" maxLength={300} />
+                        </Field>
+                        <SubmitButton block>Take off hold</SubmitButton>
+                      </AdminForm>
+                    </Sheet>
+                  ) : (
+                    <Sheet
+                      title={`Put ${u.name.split(" ")[0]} on hold?`}
+                      description="They can still log in and upload, but they show as “On hold” (not eligible for IGNITE activities) until you take them off hold."
+                      trigger={
+                        <Button size="sm" variant="secondary">
+                          <ShieldOff /> Put on hold
+                        </Button>
+                      }
+                    >
+                      <AdminForm action={setEligibilityAction} className="space-y-4">
+                        <input type="hidden" name="userId" value={u.id} />
+                        <input type="hidden" name="mode" value="hold" />
+                        <Field label="Reason (the student sees this)">
+                          <Textarea name="note" rows={3} required maxLength={300} placeholder="e.g. Missed school 3 days last week. Let's meet to talk about a plan." />
+                        </Field>
+                        <SubmitButton block variant="danger">
+                          Put on hold
+                        </SubmitButton>
+                      </AdminForm>
+                    </Sheet>
+                  )}
+                  {elig.overridden && (
+                    <AdminForm action={setEligibilityAction}>
+                      <input type="hidden" name="userId" value={u.id} />
+                      <input type="hidden" name="mode" value="auto" />
+                      <SubmitButton size="sm" variant="ghost" pendingText="Saving…">
+                        <Undo2 /> Back to automatic
+                      </SubmitButton>
+                    </AdminForm>
+                  )}
+                  {elig.checks.some((c) => c.state === "missing" || c.state === "failed") && (
+                    <AdminForm action={remindStudentAction}>
+                      <input type="hidden" name="userId" value={u.id} />
+                      <SubmitButton size="sm" variant="ghost" pendingText="Sending…">
+                        <BellRing /> Email reminder
+                      </SubmitButton>
+                    </AdminForm>
+                  )}
+                </div>
+                <details className="text-sm text-muted">
+                  <summary className="cursor-pointer font-semibold text-fg">How statuses work</summary>
+                  <ul className="mt-2 list-disc space-y-1 pl-5">
+                    <li>
+                      <b>Eligible / Needs action / On hold</b> are set automatically from report cards, verified weekly check-ins and
+                      counselor info. A student goes <b>on hold</b> automatically when an approved report card shows a class not
+                      passing, or when staff put them on hold.
+                    </li>
+                    <li>
+                      <b>Take off hold</b> marks them eligible right away. <b>Back to automatic</b> lets the app decide again (for
+                      example, after they upload a passing report card).
+                    </li>
+                    <li>
+                      <b>Pause</b> (top of the page) is different: it locks the account so they can&apos;t log in at all. Use it
+                      only when someone leaves the program or must be removed for now.
+                    </li>
+                  </ul>
+                </details>
+              </Card>
+            </div>
+          )}
 
-          <Card>
-            <Eyebrow className="mb-4">Profile</Eyebrow>
+          <Card id="profile" className="scroll-mt-20">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <Eyebrow>Profile</Eyebrow>
+              <Sheet
+                title={`Edit ${u.name.split(" ")[0]}'s info`}
+                description="Changes save right away. Changing the email changes what they sign in with."
+                trigger={
+                  <Button size="sm" variant="secondary">
+                    <Pencil /> Edit info
+                  </Button>
+                }
+              >
+                <AdminForm action={updateStudentInfoAction} className="space-y-4">
+                  <input type="hidden" name="userId" value={u.id} />
+                  <Field label="Full name">
+                    <Input name="name" required defaultValue={u.name} />
+                  </Field>
+                  <Field label="Login email">
+                    <Input name="email" type="email" required defaultValue={u.email} autoComplete="off" />
+                  </Field>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Preferred name">
+                      <Input name="preferredName" defaultValue={p?.preferredName ?? ""} />
+                    </Field>
+                    <Field label="Birthday">
+                      <Input name="birthday" type="date" defaultValue={p?.birthday ?? ""} />
+                    </Field>
+                    <Field label="Phone">
+                      <Input name="phone" type="tel" defaultValue={p?.phone ?? ""} />
+                    </Field>
+                    <Field label="T-shirt size">
+                      <Select name="tshirtSize" defaultValue={p?.tshirtSize ?? ""}>
+                        <option value="">—</option>
+                        {["XS", "S", "M", "L", "XL", "2XL", "3XL"].map((x) => (
+                          <option key={x} value={x}>
+                            {x}
+                          </option>
+                        ))}
+                        {p?.tshirtSize && !["XS", "S", "M", "L", "XL", "2XL", "3XL"].includes(p.tshirtSize) && (
+                          <option value={p.tshirtSize}>{p.tshirtSize}</option>
+                        )}
+                      </Select>
+                    </Field>
+                    <Field label="School">
+                      <Input name="school" defaultValue={p?.school ?? ""} />
+                    </Field>
+                    <Field label="Grade">
+                      <Input name="gradeLevel" defaultValue={p?.gradeLevel ?? ""} placeholder="e.g. 10th" />
+                    </Field>
+                  </div>
+                  <p className="pt-2 text-sm font-semibold">Parent / guardian</p>
+                  <Field label="Name">
+                    <Input name="guardianName" defaultValue={p?.guardianName ?? ""} />
+                  </Field>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Phone">
+                      <Input name="guardianPhone" type="tel" defaultValue={p?.guardianPhone ?? ""} />
+                    </Field>
+                    <Field label="Email">
+                      <Input name="guardianEmail" type="email" defaultValue={p?.guardianEmail ?? ""} />
+                    </Field>
+                  </div>
+                  <p className="pt-2 text-sm font-semibold">Guidance counselor</p>
+                  <Field label="Name">
+                    <Input name="counselorName" defaultValue={p?.counselorName ?? ""} />
+                  </Field>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Email">
+                      <Input name="counselorEmail" type="email" defaultValue={p?.counselorEmail ?? ""} />
+                    </Field>
+                    <Field label="Phone">
+                      <Input name="counselorPhone" type="tel" defaultValue={p?.counselorPhone ?? ""} />
+                    </Field>
+                  </div>
+                  <SubmitButton block>Save info</SubmitButton>
+                </AdminForm>
+              </Sheet>
+            </div>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-3">
               <Info label="School" value={p?.school} />
               <Info label="Grade" value={p?.gradeLevel} />
@@ -178,7 +341,7 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
           </Card>
 
           {isStudent && (
-            <Card>
+            <Card id="counselor" className="scroll-mt-20">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <Eyebrow className="mb-2">Guidance counselor</Eyebrow>
@@ -219,7 +382,9 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
 
           {isStudent && (
             <div>
-              <SectionTitle className="mt-0">Report cards</SectionTitle>
+              <SectionTitle className="mt-0 scroll-mt-20" id="school-records">
+                Report cards
+              </SectionTitle>
               {cards.length ? (
                 <Card className="divide-y divide-border p-0">
                   {cards.map((c) => (
@@ -238,13 +403,18 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
                 <p className="text-sm text-muted">None yet.</p>
               )}
 
-              <SectionTitle>Attendance check-ins</SectionTitle>
+              <SectionTitle id="attendance" className="scroll-mt-20">
+                Attendance check-ins
+              </SectionTitle>
               {checkins.length ? (
                 <div className="flex flex-wrap gap-2">
                   {checkins.map((c) => (
                     <a key={c.id} href={fileUrl(c.proofKey) ?? "#"} target="_blank" rel="noreferrer">
-                      <Pill tone={reviewTone(c.status)}>
-                        {prettyDate(c.weekOf, "M/d")} · {c.daysPresent}d{c.daysLate ? ` · ${c.daysLate} late` : ""}
+                      <Pill tone={c.mismatch ? "red" : reviewTone(c.status)}>
+                        {prettyDate(c.weekOf, "M/d")} ·{" "}
+                        {c.verifiedPresent != null
+                          ? `${c.verifiedPresent}d verified${c.verifiedLate ? ` · ${c.verifiedLate} late` : ""}${c.mismatch ? ` (claimed ${c.daysPresent}d/${c.daysLate} late)` : ""}`
+                          : `${c.daysPresent}d${c.daysLate ? ` · ${c.daysLate} late` : ""} · ${reviewLabel(c.status)}`}
                       </Pill>
                     </a>
                   ))}
@@ -284,15 +454,6 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
                   ))}
                 </Select>
               </Field>
-              {isStudent && (
-                <Field label="Eligibility" hint="Override the automatic status if needed.">
-                  <Select name="eligibilityOverride" defaultValue={p?.eligibilityOverride ?? ""}>
-                    <option value="">Automatic</option>
-                    <option value="eligible">Force eligible</option>
-                    <option value="on_hold">Force on hold</option>
-                  </Select>
-                </Field>
-              )}
               <SubmitButton block>Save</SubmitButton>
             </AdminForm>
           </Card>

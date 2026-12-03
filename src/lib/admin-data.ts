@@ -44,3 +44,11 @@ export async function getAcceptedInviteUserIds() {
   const rows = await db.select({ userId: invite.userId, acceptedAt: invite.acceptedAt }).from(invite);
   return new Set(rows.filter((r) => r.acceptedAt).map((r) => r.userId));
 }
+
+/** Active students for pickers (e.g. sending a form to specific people). */
+export async function getPickableStudents() {
+  const all = await getStudents();
+  return all
+    .filter((s) => (s.role ?? "student") === "student" && !s.banned)
+    .map((s) => ({ id: s.id, name: s.name, cohortId: s.cohortId, school: s.school }));
+}

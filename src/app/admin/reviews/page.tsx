@@ -3,12 +3,12 @@ import type { Metadata } from "next";
 import { asc, eq } from "drizzle-orm";
 import { ReviewActions } from "@/components/admin/admin-forms";
 import { FilePreview } from "@/components/admin/file-preview";
+import { CheckinVerifyFields } from "@/components/admin/checkin-verify";
 import { Avatar } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
 import { Card, EmptyState, PageHeader, Pill } from "@/components/ui/primitives";
 import { db } from "@/db";
 import { attendanceCheckin, badgeClaim, reportCard } from "@/db/schema";
-import { bulkApproveAction, reviewCheckinAction, reviewClaimAction, reviewReportCardAction } from "@/actions/admin";
+import { reviewCheckinAction, reviewClaimAction, reviewReportCardAction } from "@/actions/admin";
 import { getPendingCounts } from "@/lib/admin-data";
 import { prettyDate } from "@/lib/dates";
 import { requireAdmin } from "@/lib/session";
@@ -122,6 +122,9 @@ async function ReportCards() {
   );
 }
 
+const DAY_LABEL = { on_time: "On time", late: "Late", absent: "Absent", no_school: "No school" } as const;
+const DAY_TONE = { on_time: "green", late: "gold", absent: "red", no_school: "neutral" } as const;
+
 async function Checkins() {
   const items = await db.query.attendanceCheckin.findMany({
     where: eq(attendanceCheckin.status, "pending"),
@@ -131,30 +134,43 @@ async function Checkins() {
   if (!items.length) return <EmptyState icon="✨" title="No check-ins waiting" />;
   return (
     <>
-      <form action={bulkApproveAction} id="bulk" className="mb-4 flex items-center justify-between rounded-2xl bg-surface-2 px-4 py-3">
-        <input type="hidden" name="kind" value="checkin" />
-        <span className="text-sm text-muted">Tick check-ins below, then approve them together.</span>
-        <Button size="sm">Approve selected</Button>
-      </form>
+      <p className="mb-4 rounded-2xl bg-info-soft px-4 py-3 text-sm">
+        Compare each check-in with the proof. Only approve what the school record shows. If the numbers are different, choose
+        “No, different” and enter what the proof shows. Points and eligibility use the verified numbers. You can also confirm
+        attendance with the student&apos;s guidance counselor from their profile.
+      </p>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {items.map((c) => (
           <Card key={c.id} className="space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <Student
-                id={c.userId}
-                name={c.user.name}
-                avatarKey={c.user.profile?.avatarKey}
-                sub={`Week of ${prettyDate(c.weekOf, "MMM d")}`}
-              />
-              <input form="bulk" type="checkbox" name="ids" value={c.id} className="mt-2 size-5 accent-[var(--brand)]" aria-label="Select for bulk approve" />
-            </div>
-            <div className="flex gap-2 text-xs">
-              <Pill tone="green">{c.daysPresent} days present</Pill>
-              <Pill tone={c.daysLate ? "gold" : "green"}>{c.daysLate} late</Pill>
+            <Student
+              id={c.userId}
+              name={c.user.name}
+              avatarKey={c.user.profile?.avatarKey}
+              sub={`Week of ${prettyDate(c.weekOf, "MMM d")} · sent ${prettyDate(c.createdAt, "MMM d")}`}
+            />
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-muted uppercase">Student reported</p>
+              {c.days?.length ? (
+                <div className="flex flex-wrap gap-1.5 text-xs">
+                  {c.days.map((d) => (
+                    <Pill key={d.date} tone={DAY_TONE[d.status]}>
+                      {prettyDate(d.date, "EEE")}: {DAY_LABEL[d.status]}
+                    </Pill>
+                  ))}
+                </div>
+              ) : null}
+              <div className="flex gap-2 text-xs">
+                <Pill tone="green">{c.daysPresent} days at school</Pill>
+                <Pill tone={c.daysLate ? "gold" : "green"}>{c.daysLate} late</Pill>
+              </div>
             </div>
             <FilePreview fileKey={c.proofKey} contentType={c.contentType} />
             {c.note && <p className="rounded-2xl bg-surface-2 px-3 py-2 text-sm">“{c.note}”</p>}
-            <ReviewActions action={reviewCheckinAction} id={c.id} />
+            <ReviewActions
+              action={reviewCheckinAction}
+              id={c.id}
+              extra={<CheckinVerifyFields claimedPresent={c.daysPresent} claimedLate={c.daysLate} />}
+            />
           </Card>
         ))}
       </div>

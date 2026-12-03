@@ -60,7 +60,11 @@ export async function getBadgeCount(userId: string) {
 
 /** Published forms assigned to this student that they haven't submitted yet. */
 export async function getOpenForms(userId: string, cohortId: string | null) {
-  const audience = cohortId ? or(eq(form.audience, "all"), eq(form.audience, cohortId)) : eq(form.audience, "all");
+  const audience = or(
+    eq(form.audience, "all"),
+    cohortId ? eq(form.audience, cohortId) : undefined,
+    and(eq(form.audience, "selected"), sql`${form.recipientIds} @> ${JSON.stringify([userId])}::jsonb`),
+  );
   const forms = await db
     .select()
     .from(form)

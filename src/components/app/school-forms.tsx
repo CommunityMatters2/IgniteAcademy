@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Minus, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { FilePicker } from "@/components/ui/file-picker";
 import { Field, Input, Select, SubmitButton, Textarea } from "@/components/ui/form";
@@ -111,40 +111,34 @@ export function ReportCardForm({
   );
 }
 
-function Stepper({ name, label, max, defaultValue }: { name: string; label: string; max: number; defaultValue: number }) {
-  const [v, setV] = useState(defaultValue);
-  return (
-    <div className="rounded-2xl border border-border bg-surface-2 p-3">
-      <p className="text-xs font-medium text-muted">{label}</p>
-      <div className="mt-2 flex items-center justify-between">
-        <button
-          type="button"
-          onClick={() => setV((x) => Math.max(0, x - 1))}
-          className="flex size-10 items-center justify-center rounded-full bg-surface-3"
-          aria-label={`Decrease ${label}`}
-        >
-          <Minus className="size-4" />
-        </button>
-        <span className="font-display text-2xl font-bold tabular-nums">{v}</span>
-        <button
-          type="button"
-          onClick={() => setV((x) => Math.min(max, x + 1))}
-          className="flex size-10 items-center justify-center rounded-full bg-surface-3"
-          aria-label={`Increase ${label}`}
-        >
-          <Plus className="size-4" />
-        </button>
-      </div>
-      <input type="hidden" name={name} value={v} />
-    </div>
-  );
-}
+const DAY_OPTIONS = [
+  { value: "on_time", label: "On time", short: "✓", on: "border-brand bg-brand text-brand-fg" },
+  { value: "late", label: "Late", short: "L", on: "border-gold bg-gold text-gold-fg" },
+  { value: "absent", label: "Absent", short: "A", on: "border-danger bg-danger text-white" },
+  { value: "no_school", label: "No school", short: "–", on: "border-fg/40 bg-surface-3 text-fg" },
+] as const;
 
-export function CheckinForm({ weeks }: { weeks: { value: string; label: string; disabled?: boolean }[] }) {
+export type CheckinWeek = {
+  value: string;
+  label: string;
+  disabled?: boolean;
+  /** Mon–Fri of that week. `future` days can't be reported yet. */
+  days: { date: string; label: string; future: boolean }[];
+};
+
+export function CheckinForm({ weeks }: { weeks: CheckinWeek[] }) {
+  const [week, setWeek] = useState(weeks.find((w) => !w.disabled)?.value ?? weeks[0]?.value);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const current = weeks.find((w) => w.value === week);
+  const reportable = current?.days.filter((d) => !d.future) ?? [];
+  const present = reportable.filter((d) => answers[d.date] === "on_time" || answers[d.date] === "late").length;
+  const late = reportable.filter((d) => answers[d.date] === "late").length;
+  const answered = reportable.filter((d) => answers[d.date]).length;
+
   return (
     <ActionForm action={submitCheckinAction} className="space-y-5" confetti>
       <Field label="Which week?">
-        <Select name="weekOf" defaultValue={weeks.find((w) => !w.disabled)?.value}>
+        <Select name="weekOf" value={week} onChange={(e) => setWeek(e.target.value)}>
           {weeks.map((w) => (
             <option key={w.value} value={w.value} disabled={w.disabled}>
               {w.label}
@@ -152,24 +146,75 @@ export function CheckinForm({ weeks }: { weeks: { value: string; label: string; 
           ))}
         </Select>
       </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Stepper name="daysPresent" label="Days at school" max={7} defaultValue={5} />
-        <Stepper name="daysLate" label="Days late" max={7} defaultValue={0} />
-      </div>
+
+      <fieldset>
+        <legend className="mb-1 text-sm font-medium">How was each school day?</legend>
+        <p className="mb-3 text-xs text-muted">Answer for every day. Your answers must match your school&apos;s attendance record.</p>
+        <div className="space-y-2">
+          {current?.days.map((d) => (
+            <div key={d.date} className="flex items-center gap-2">
+              <span className="w-16 shrink-0 text-sm font-semibold">{d.label}</span>
+              {d.future ? (
+                <span className="flex h-10 flex-1 items-center rounded-xl bg-surface-2 px-3 text-xs text-muted">Not yet</span>
+              ) : (
+                <div className="grid flex-1 grid-cols-4 gap-1">
+                  {DAY_OPTIONS.map((o) => (
+                    <label
+                      key={o.value}
+                      className={cn(
+                        "flex h-10 cursor-pointer items-center justify-center rounded-xl border px-1 text-center text-[11px] leading-tight font-semibold transition-colors sm:text-xs",
+                        answers[d.date] === o.value ? o.on : "border-border bg-surface-2 text-muted",
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name={`day_${d.date}`}
+                        value={o.value}
+                        required
+                        checked={answers[d.date] === o.value}
+                        onChange={() => setAnswers((a) => ({ ...a, [d.date]: o.value }))}
+                        className="sr-only"
+                      />
+                      {o.label}
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        {answered > 0 && (
+          <p className="mt-3 rounded-2xl bg-surface-2 px-3 py-2 text-sm">
+            You&apos;re reporting <b>{present}</b> day{present === 1 ? "" : "s"} at school
+            {late ? (
+              <>
+                , <b>{late}</b> late
+              </>
+            ) : null}
+            .
+          </p>
+        )}
+      </fieldset>
+
       <div>
-        <p className="mb-2 text-sm font-medium">Proof</p>
-        <FilePicker
-          name="proof"
-          required
-          compact
-          label="Add a screenshot"
-          hint="Your school portal attendance page, a tardy slip, or a signed note"
-        />
+        <p className="mb-1 text-sm font-medium">Proof from your school</p>
+        <p className="mb-2 text-xs text-muted">
+          A screenshot of your school portal&apos;s attendance page (with your name and these dates showing), or a note signed by
+          the school office.
+        </p>
+        <FilePicker name="proof" required compact label="Add proof" hint="Photo, screenshot or PDF" />
       </div>
-      <Field label="Note" hint="Optional — e.g. a doctor's appointment">
+      <Field label="Note" hint="Optional — e.g. a doctor's appointment or excused absence">
         <Textarea name="note" rows={2} maxLength={500} />
       </Field>
-      <SubmitButton block size="lg" pendingText="Submitting…">
+      <label className="flex items-start gap-3 rounded-2xl border border-border bg-surface-2 px-4 py-3 text-sm">
+        <input type="checkbox" name="attest" required className="mt-0.5 size-5 shrink-0 accent-[var(--brand)]" />
+        <span>
+          This is true and matches my school record. I understand staff check it against my proof and with my school, and a false
+          check-in can put me on hold.
+        </span>
+      </label>
+      <SubmitButton block size="lg" pendingText="Submitting…" disabled={!reportable.length}>
         Submit check-in
       </SubmitButton>
     </ActionForm>

@@ -7,15 +7,18 @@ import { Card, EmptyState, PageHeader, Pill } from "@/components/ui/primitives";
 import { db } from "@/db";
 import { form, formResponse } from "@/db/schema";
 import { prettyDate } from "@/lib/dates";
+import { getCohorts } from "@/lib/admin-data";
+import { audienceLabel } from "@/lib/forms";
 import { requireAdmin } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Forms" };
 
 export default async function FormsAdmin() {
   await requireAdmin();
-  const [forms, counts] = await Promise.all([
+  const [forms, counts, cohorts] = await Promise.all([
     db.select().from(form).orderBy(desc(form.createdAt)),
     db.select({ id: formResponse.formId, n: count() }).from(formResponse).groupBy(formResponse.formId),
+    getCohorts(),
   ]);
   const countMap = new Map(counts.map((c) => [c.id, c.n]));
   return (
@@ -36,7 +39,7 @@ export default async function FormsAdmin() {
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold">{f.title}</p>
                 <p className="text-xs text-muted">
-                  {f.fields.length} questions{f.dueDate ? ` · due ${prettyDate(f.dueDate, "MMM d")}` : ""}
+                  {audienceLabel(f, cohorts)} · {f.fields.length} questions{f.links.length ? ` · ${f.links.length} link${f.links.length === 1 ? "" : "s"}` : ""}{f.dueDate ? ` · due ${prettyDate(f.dueDate, "MMM d")}` : ""}
                 </p>
               </div>
               <Pill tone={f.status === "published" ? "green" : f.status === "closed" ? "red" : "neutral"}>{f.status}</Pill>

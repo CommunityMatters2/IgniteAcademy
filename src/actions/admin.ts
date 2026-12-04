@@ -795,7 +795,12 @@ export async function saveFormAction(_: ActionState, fd: FormData): Promise<Acti
   if (title.length < 2) return { error: "Give the form a title." };
   let fields: FormField[];
   try {
-    fields = z.array(fieldSchema).min(1, "Add at least one field.").parse(JSON.parse(str(fd.get("fields")) || "[]"));
+    const rawFields = JSON.parse(str(fd.get("fields")) || "[]");
+    // Drop untouched blank fields (e.g. the default empty one) so link/signature-only forms can be saved.
+    const filled = Array.isArray(rawFields)
+      ? rawFields.filter((f) => f && typeof f.label === "string" && f.label.trim())
+      : rawFields;
+    fields = z.array(fieldSchema).parse(filled);
   } catch (e) {
     return { error: e instanceof z.ZodError ? e.issues[0].message : "Fields are invalid." };
   }
@@ -814,6 +819,8 @@ export async function saveFormAction(_: ActionState, fd: FormData): Promise<Acti
     return { error: "Links are invalid." };
   }
   links = links.slice(0, 10);
+  if (!fields.length && !links.length && fd.get("requireSignature") !== "on")
+    return { error: "Add at least one field, a link, or require a signature." };
 
   const audience = str(fd.get("audience")) || "all";
   const recipientIds = audience === "selected" ? [...new Set(fd.getAll("recipientIds").map(String).filter(Boolean))] : [];

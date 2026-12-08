@@ -29,9 +29,11 @@ export async function signInAction(_: ActionState, formData: FormData): Promise<
     if (err instanceof APIError) {
       if (err.status === "FORBIDDEN") return { error: err.message || "Your account is paused. Please talk to staff." };
       if (err.status === "TOO_MANY_REQUESTS") return { error: "Too many attempts. Wait a minute and try again." };
-      return { error: "That email and password don't match." };
+      if (err.status === "UNAUTHORIZED" || err.status === "BAD_REQUEST") return { error: "That email and password don't match." };
     }
-    throw err;
+    // A server/database hiccup: don't tell the student their password is wrong.
+    console.error("[sign-in] failed:", err);
+    return { error: "We couldn't sign you in just now. Please try again." };
   }
   const next = safeNext(formData.get("next"));
   redirect(role === "admin" || role === "tutor" ? (next === "/home" ? "/admin" : next) : next);

@@ -83,7 +83,15 @@ export function ClockCard(props: ClockCardProps) {
     fd.set("lng", String(pos.coords.longitude));
     fd.set("accuracy", String(pos.coords.accuracy));
     start(async () => {
-      const res = await (clockedIn ? clockOutAction : clockInAction)(undefined, fd);
+      let res: Awaited<ReturnType<typeof clockInAction>>;
+      try {
+        res = await (clockedIn ? clockOutAction : clockInAction)(undefined, fd);
+      } catch {
+        // Network drop or server error: don't leave the button stuck on "Saving…".
+        setPhase("idle");
+        toast.error("Something went wrong. Check your connection and tap again.");
+        return;
+      }
       setPhase("idle");
       if (res?.error) toast.error(res.error);
       else if (res?.message) {

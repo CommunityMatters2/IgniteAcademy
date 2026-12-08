@@ -9,6 +9,9 @@ type DB = ReturnType<typeof drizzleNeon<typeof schema>>;
 
 /** Errors from a pooled WebSocket that died while idle (the function was paused, Neon closed it, …). */
 function isDroppedConnection(err: unknown) {
+  // A dead WebSocket can reject with a bare ErrorEvent (no Error message at all).
+  const e = err as { type?: unknown; constructor?: { name?: string } } | null;
+  if (e && (e.constructor?.name === "ErrorEvent" || (e.type === "error" && !(err instanceof Error)))) return true;
   const msg = String((err as Error)?.message ?? err);
   return /Connection terminated|connection.*(closed|ended|reset)|ECONNRESET|socket hang up|Client has encountered a connection error/i.test(msg);
 }

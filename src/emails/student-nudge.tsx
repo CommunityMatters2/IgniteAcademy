@@ -1,5 +1,5 @@
 import { Column, Link, Row, Section, Text } from "@react-email/components";
-import { C, Cta, Eyebrow, Footer, Lead, Pad, Shell, Title } from "./parts";
+import { BANNER_VERSION, C, Cta, Eyebrow, Footer, Lead, Pad, Shell, Title } from "./parts";
 
 export type NudgeItem = { key: string; emoji: string; title: string; detail: string; href: string };
 
@@ -98,9 +98,9 @@ export function StudentNudge({ appUrl, firstName, todos, moreCount, clock, progr
       : clock[0]?.title ?? "A quick reminder from IGNITE";
 
   return (
-    <Shell preview={preview} hero={`${appUrl}/email/student-hero.gif`} heroAlt="IGNITE Academy">
+    <Shell preview={preview} hero={`${appUrl}/email/student-hero.gif?v=${BANNER_VERSION}`} heroAlt="IGNITE Academy logo">
       <Pad>
-        <Eyebrow>IGNITE Academy</Eyebrow>
+        <Eyebrow>Quick check-in</Eyebrow>
         <Title>Hey {firstName} 👋</Title>
         <Lead>{lead}</Lead>
 

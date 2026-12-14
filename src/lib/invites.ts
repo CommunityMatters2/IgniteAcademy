@@ -76,6 +76,19 @@ export async function resendInvite(userId: string, createdBy: string) {
   return { ok: true as const, link, emailed: mail.ok && !("dev" in mail) };
 }
 
+/**
+ * Activation link for a reminder email: reuses the newest unused invite while it has a few
+ * days left, otherwise issues a fresh one. Never emails by itself.
+ */
+export async function getActivationLink(userId: string) {
+  const soon = new Date(Date.now() + 3 * 86_400_000);
+  const row = await db.query.invite.findFirst({
+    where: and(eq(invite.userId, userId), isNull(invite.acceptedAt), gt(invite.expiresAt, soon)),
+    orderBy: (i, { desc }) => [desc(i.expiresAt)],
+  });
+  return row ? `${appUrl()}/invite/${row.token}` : issueInvite(userId, null);
+}
+
 export async function findValidInvite(t: string) {
   const row = await db.query.invite.findFirst({
     where: and(eq(invite.token, t), isNull(invite.acceptedAt), gt(invite.expiresAt, new Date())),

@@ -1,0 +1,338 @@
+import "server-only";
+import { and, count, eq, gte, inArray, isNotNull, isNull, lt, max, or, sql } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  account,
+  attendanceCheckin,
+  badgeClaim,
+  clockSession,
+  helpRequest,
+  idea,
+  postReport,
+  profile,
+  reminderLog,
+  reportCard,
+  user,
+  type ReminderKind,
+} from "@/db/schema";
+import { AdminDigest, type DigestItem } from "@/emails/admin-digest";
+import { StudentNudge, type NudgeItem } from "@/emails/student-nudge";
+import { getEligibilityMap } from "@/lib/eligibility";
+import { sendTemplateBatch, type TemplateMessage } from "@/lib/email";
+import { appUrl } from "@/lib/env";
+import { addDaysIso, prettyDate, zonedToday } from "@/lib/dates";
+import { getActivationLink } from "@/lib/invites";
+import { getSettings } from "@/lib/settings";
+
+/** Nobody gets the same kind of reminder more often than this (unless staff force it). */
+export const REMINDER_COOLDOWN_DAYS = 3;
+/** A student with no visit for this many days gets a "we miss you" nudge. */
+const INACTIVE_DAYS = 7;
+/** The email shows at most this many to-dos; the rest become "+N more". */
+const MAX_TODOS = 4;
+
+export type StudentReminder = {
+  userId: string;
+  name: string;
+  email: string;
+  firstName: string;
+  todos: NudgeItem[];
+  clock: NudgeItem[];
+  progress: { done: number; total: number };
+};
+
+const abs = (href: string) => (href.startsWith("http") ? href : `${appUrl()}${href}`);
+const first = (name: string, preferred?: string | null) => preferred?.trim() || name.split(" ")[0];
+
+/** Users who have set a password (an invited account has none until it's activated). */
+async function activatedUserIds(userIds: string[]) {
+  if (!userIds.length) return new Set<string>();
+  const rows = await db
+    .select({ userId: account.userId })
+    .from(account)
+    .where(and(inArray(account.userId, userIds), eq(account.providerId, "credential"), isNotNull(account.password)));
+  return new Set(rows.map((r) => r.userId));
+}
+
+/**
+ * What each active student still needs to do. Students with nothing to do are left out.
+ * `withLinks: false` skips creating activation links (used for on-screen previews).
+ */
+export async function buildStudentReminders({ withLinks = true } = {}): Promise<StudentReminder[]> {
+  const settings = await getSettings();
+  const students = await db
+    .select({ id: user.id, name: user.name, email: user.email, p: profile })
+    .from(user)
+    .leftJoin(profile, eq(profile.userId, user.id))
+    .where(and(eq(user.role, "student"), or(isNull(user.banned), eq(user.banned, false))));
+  if (!students.length) return [];
+  const ids = students.map((s) => s.id);
+  const today = zonedToday().iso;
+  const weekAgo = addDaysIso(today, -INACTIVE_DAYS);
+
+  const [activated, eligibility, staleRows, lastVisits] = await Promise.all([
+    activatedUserIds(ids),
+    getEligibilityMap(ids),
+    // Forgotten clock-outs from the past week (older ones were covered by earlier emails).
+    db
+      .select({ userId: clockSession.userId, day: clockSession.day })
+      .from(clockSession)
+      .where(and(inArray(clockSession.userId, ids), isNull(clockSession.clockOutAt), lt(clockSession.day, today), gte(clockSession.day, weekAgo))),
+    db
+      .select({ userId: clockSession.userId, last: max(clockSession.day) })
+      .from(clockSession)
+      .where(inArray(clockSession.userId, ids))
+      .groupBy(clockSession.userId),
+  ]);
+  const clockReady = settings.clock.enabled && settings.clock.lat != null && settings.clock.lng != null;
+
+  const out: StudentReminder[] = [];
+  for (const s of students) {
+    const firstName = first(s.name, s.p?.preferredName);
+    const todos: NudgeItem[] = [];
+    const clock: NudgeItem[] = [];
+    let done = 0;
+    let total = 0;
+
+    if (!activated.has(s.id)) {
+      // Can't sign in yet, so the only useful step is activating the account.
+      const href = withLinks ? await getActivationLink(s.id) : `${appUrl()}/invite/…`;
+      todos.push({ key: "activate", emoji: "🔑", title: "Activate your account", detail: "Set your password. It takes 2 minutes.", href });
+      out.push({ userId: s.id, name: s.name, email: s.email, firstName, todos, clock, progress: { done: 0, total: 1 } });
+      continue;
+    }
+
+    total++;
+    if (s.p?.onboardedAt) done++;
+    else todos.push({ key: "welcome", emoji: "👋", title: "Finish your welcome setup", detail: "Your school, grade and birthday.", href: abs("/welcome") });
+
+    for (const c of eligibility.get(s.id)?.checks ?? []) {
+      total++;
+      // "pending" means staff are reviewing it: nothing for the student to do.
+      if (c.state === "done" || c.state === "pending") {
+        done++;
+        continue;
+      }
+      if (c.key === "report") {
+        todos.push(
+          c.state === "failed"
+            ? { key: "report", emoji: "📚", title: "Let's get your grades up", detail: "Book a tutoring session in the Help Center.", href: abs("/help") }
+            : {
+                key: "report",
+                emoji: "📄",
+                title: "Upload your report card",
+                // The default hint repeats the title; a sent-back card keeps its "check the note" hint.
+                detail: c.hint.startsWith("Upload") ? "A clear phone photo or PDF works." : c.hint,
+                href: abs(c.href),
+              },
+        );
+      } else if (c.key === "attendance") {
+        todos.push({ key: "attendance", emoji: "🏫", title: "Send your school check-in", detail: c.hint, href: abs(c.href) });
+      } else if (c.key === "counselor") {
+        todos.push({ key: "counselor", emoji: "🧑‍🏫", title: "Add your guidance counselor", detail: "Their name and email.", href: abs(c.href) });
+      }
+    }
+
+    const missing = [
+      !s.p?.avatarKey && "a photo",
+      !s.p?.phone && "your phone",
+      !(s.p?.guardianName && s.p?.guardianPhone) && "a parent or guardian",
+    ].filter(Boolean) as string[];
+    total++;
+    if (!missing.length) done++;
+    else {
+      const list = missing.length > 1 ? `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}` : missing[0];
+      todos.push({ key: "profile", emoji: "✨", title: "Complete your profile", detail: `Add ${list}.`, href: abs("/me/profile") });
+    }
+
+    const stale = staleRows.filter((r) => r.userId === s.id).map((r) => r.day).sort();
+    if (stale.length) {
+      const days = stale.map((d) => prettyDate(d, "EEE, MMM d"));
+      const label = days.length > 2 ? `${days.slice(0, 2).join(", ")} and ${days.length - 2} more` : days.join(" and ");
+      clock.push({
+        key: "clock_out",
+        emoji: "⏰",
+        title: `You forgot to clock out on ${label}`,
+        detail: "Staff will fix your hours. Tap Clock out when you leave next time.",
+        href: abs("/clock"),
+      });
+    }
+    const last = lastVisits.find((v) => v.userId === s.id)?.last ?? null;
+    const settledIn = s.p?.onboardedAt && s.p.onboardedAt.getTime() < Date.now() - INACTIVE_DAYS * 86_400_000;
+    if (clockReady && settledIn && (!last || last < weekAgo)) {
+      clock.push({
+        key: "inactive",
+        emoji: "📍",
+        title: last ? `We haven't seen you since ${prettyDate(last, "EEE, MMM d")}` : "You haven't clocked in yet",
+        detail: `Clock in when you get to ${settings.clock.siteName}. We miss you!`,
+        href: abs("/clock"),
+      });
+    }
+
+    if (todos.length || clock.length) {
+      out.push({ userId: s.id, name: s.name, email: s.email, firstName, todos, clock, progress: { done, total } });
+    }
+  }
+  return out;
+}
+
+/** Everything waiting for staff, with links into the admin console. Zero counts are left out. */
+export async function buildAdminDigest(): Promise<DigestItem[]> {
+  const n = (rows: { n: number }[]) => Number(rows[0]?.n ?? 0);
+  const today = zonedToday().iso;
+  const students = await db
+    .select({ id: user.id, onboardedAt: profile.onboardedAt })
+    .from(user)
+    .leftJoin(profile, eq(profile.userId, user.id))
+    .where(and(eq(user.role, "student"), or(isNull(user.banned), eq(user.banned, false))));
+  const [cards, checkins, claims, help, ideas, reports, stale, activated] = await Promise.all([
+    db.select({ n: count() }).from(reportCard).where(eq(reportCard.status, "pending")),
+    db.select({ n: count() }).from(attendanceCheckin).where(eq(attendanceCheckin.status, "pending")),
+    db.select({ n: count() }).from(badgeClaim).where(eq(badgeClaim.status, "pending")),
+    db.select({ n: count() }).from(helpRequest).where(eq(helpRequest.status, "open")),
+    db.select({ n: count() }).from(idea).where(eq(idea.status, "new")),
+    db.select({ n: count() }).from(postReport).where(eq(postReport.status, "open")),
+    db.select({ n: count() }).from(clockSession).where(and(isNull(clockSession.clockOutAt), lt(clockSession.day, today))),
+    activatedUserIds(students.map((s) => s.id)),
+  ]);
+  const notSetUp = students.filter((s) => !activated.has(s.id) || !s.onboardedAt).length;
+  const items: DigestItem[] = [
+    { key: "cards", emoji: "📄", label: "Report cards to review", count: n(cards), href: abs("/admin/reviews?tab=cards") },
+    { key: "checkins", emoji: "🏫", label: "School check-ins to verify", count: n(checkins), href: abs("/admin/reviews?tab=checkins") },
+    { key: "claims", emoji: "🏅", label: "Badge claims", count: n(claims), href: abs("/admin/reviews?tab=claims") },
+    { key: "help", emoji: "🙋", label: "Open help requests", count: n(help), href: abs("/admin/sessions") },
+    { key: "clock", emoji: "⏰", label: "Missed clock-outs to fix", count: n(stale), href: abs("/admin/clock") },
+    { key: "reports", emoji: "🚩", label: "Reported feed posts", count: n(reports), href: abs("/admin/feed") },
+    { key: "ideas", emoji: "💡", label: "New ideas", count: n(ideas), href: abs("/admin/ideas") },
+    { key: "setup", emoji: "👋", label: "Students not set up yet", count: notSetUp, href: abs("/admin/users") },
+  ];
+  return items.filter((i) => i.count > 0);
+}
+
+export async function getAdminRecipients() {
+  return db
+    .select({ id: user.id, name: user.name, email: user.email })
+    .from(user)
+    .where(and(eq(user.role, "admin"), or(isNull(user.banned), eq(user.banned, false))));
+}
+
+/** User ids that already got this kind of reminder within the cooldown. */
+async function recentlyReminded(kind: ReminderKind) {
+  const since = new Date(Date.now() - REMINDER_COOLDOWN_DAYS * 86_400_000);
+  const rows = await db
+    .select({ userId: reminderLog.userId })
+    .from(reminderLog)
+    .where(and(eq(reminderLog.kind, kind), gte(reminderLog.sentAt, since)));
+  return new Set(rows.map((r) => r.userId));
+}
+
+export function studentNudgeMessage(r: StudentReminder): TemplateMessage {
+  const steps = r.todos.length;
+  const subject = r.todos.some((t) => t.key === "activate")
+    ? `${r.firstName}, your IGNITE account is waiting 🔑`
+    : steps
+      ? `${r.firstName}, ${steps === 1 ? "1 quick thing" : `${steps} quick things`} to finish 🔥`
+      : `${r.firstName}, a quick clock-in reminder ⏰`;
+  return {
+    to: r.email,
+    subject,
+    element: StudentNudge({
+      appUrl: appUrl(),
+      firstName: r.firstName,
+      todos: r.todos.slice(0, MAX_TODOS),
+      moreCount: Math.max(0, r.todos.length - MAX_TODOS),
+      clock: r.clock,
+      progress: r.progress,
+    }),
+  };
+}
+
+export function adminDigestMessage(to: { name: string; email: string }, items: DigestItem[]): TemplateMessage {
+  const total = items.reduce((a, i) => a + i.count, 0);
+  return {
+    to: to.email,
+    subject: `${total} ${total === 1 ? "thing is" : "things are"} waiting for you in IGNITE`,
+    element: AdminDigest({ appUrl: appUrl(), firstName: first(to.name), items }),
+  };
+}
+
+export type SendSummary = { students: number; admins: number; skippedRecent: number; dev: boolean };
+
+/** Builds and sends both reminder emails, and logs who got what. */
+export async function sendReminders({ force = false } = {}): Promise<SendSummary> {
+  const [students, digest, admins, recentStudents, recentAdmins] = await Promise.all([
+    buildStudentReminders(),
+    buildAdminDigest(),
+    getAdminRecipients(),
+    force ? new Set<string>() : recentlyReminded("student_nudge"),
+    force ? new Set<string>() : recentlyReminded("admin_digest"),
+  ]);
+  const studentsToSend = students.filter((s) => !recentStudents.has(s.userId));
+  const adminsToSend = digest.length ? admins.filter((a) => !recentAdmins.has(a.id)) : [];
+  const skippedRecent = students.length - studentsToSend.length + (digest.length ? admins.length - adminsToSend.length : 0);
+
+  const res = await sendTemplateBatch([
+    ...studentsToSend.map(studentNudgeMessage),
+    ...adminsToSend.map((a) => adminDigestMessage(a, digest)),
+  ]);
+  const accepted = new Set(res.accepted);
+  const logs = [
+    ...studentsToSend
+      .filter((s) => accepted.has(s.email))
+      .map((s) => ({ userId: s.userId, kind: "student_nudge" as const, items: [...s.todos, ...s.clock].map((t) => t.key) })),
+    ...adminsToSend
+      .filter((a) => accepted.has(a.email))
+      .map((a) => ({ userId: a.id, kind: "admin_digest" as const, items: digest.map((d) => d.key) })),
+  ];
+  if (logs.length) await db.insert(reminderLog).values(logs);
+  return {
+    students: logs.filter((l) => l.kind === "student_nudge").length,
+    admins: logs.filter((l) => l.kind === "admin_digest").length,
+    skippedRecent,
+    dev: res.dev,
+  };
+}
+
+/** Recent sends for the admin page, grouped by the minute they went out. */
+export async function getRecentReminderSends(limit = 8) {
+  const minute = sql`date_trunc('minute', ${reminderLog.sentAt})`;
+  return db
+    .select({
+      sentAt: sql<Date>`${minute}`.mapWith((v: string | Date) => new Date(v)),
+      students: sql<number>`count(*) filter (where ${reminderLog.kind} = 'student_nudge')`.mapWith(Number),
+      admins: sql<number>`count(*) filter (where ${reminderLog.kind} = 'admin_digest')`.mapWith(Number),
+    })
+    .from(reminderLog)
+    .groupBy(minute)
+    .orderBy(sql`${minute} desc`)
+    .limit(limit);
+}
+
+/** Example content for previews and test sends when nobody currently needs a reminder. */
+export const SAMPLE_STUDENT_REMINDER = (): StudentReminder => ({
+  userId: "sample",
+  name: "Sample Student",
+  email: "sample@example.com",
+  firstName: "Jordan",
+  progress: { done: 2, total: 5 },
+  todos: [
+    { key: "report", emoji: "📄", title: "Upload your report card", detail: "A clear phone photo or PDF works.", href: abs("/school") },
+    { key: "counselor", emoji: "🧑‍🏫", title: "Add your guidance counselor", detail: "Their name and email.", href: abs("/me/profile") },
+    { key: "profile", emoji: "✨", title: "Complete your profile", detail: "Add a photo and a parent or guardian.", href: abs("/me/profile") },
+  ],
+  clock: [
+    {
+      key: "clock_out",
+      emoji: "⏰",
+      title: "You forgot to clock out on Tue, Dec 9",
+      detail: "Staff will fix your hours. Tap Clock out when you leave next time.",
+      href: abs("/clock"),
+    },
+  ],
+});
+
+export const SAMPLE_DIGEST = (): DigestItem[] => [
+  { key: "cards", emoji: "📄", label: "Report cards to review", count: 4, href: abs("/admin/reviews?tab=cards") },
+  { key: "checkins", emoji: "🏫", label: "School check-ins to verify", count: 7, href: abs("/admin/reviews?tab=checkins") },
+  { key: "clock", emoji: "⏰", label: "Missed clock-outs to fix", count: 3, href: abs("/admin/clock") },
+];

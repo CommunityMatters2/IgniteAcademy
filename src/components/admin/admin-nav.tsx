@@ -13,6 +13,7 @@ import {
   Inbox,
   LayoutDashboard,
   Lightbulb,
+  MailCheck,
   Megaphone,
   Menu,
   ScrollText,
@@ -48,6 +49,7 @@ export const adminGroups: { title: string; links: NavLink[] }[] = [
     links: [
       { href: "/admin/feed", label: "Feed", icon: Flame },
       { href: "/admin/announcements", label: "Announcements", icon: Megaphone },
+      { href: "/admin/reminders", label: "Reminder emails", icon: MailCheck },
       { href: "/admin/forms", label: "Forms", icon: ClipboardList },
     ],
   },

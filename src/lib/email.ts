@@ -1,4 +1,5 @@
 import "server-only";
+import type { ReactElement } from "react";
 import { Resend } from "resend";
 import { render } from "@react-email/components";
 import { IgniteEmail, type IgniteEmailProps } from "@/emails/ignite-email";
@@ -8,10 +9,13 @@ import { appUrl } from "@/lib/env";
  * Render to HTML here instead of passing `react` to Resend: Resend loads its renderer with a
  * dynamic import that is missing from the deployed bundle, so `react:` emails fail on Vercel.
  */
-async function renderEmail(props: Omit<IgniteEmailProps, "appUrl">) {
-  const element = IgniteEmail({ ...props, appUrl: appUrl() } as IgniteEmailProps);
+export async function renderTemplate(element: ReactElement) {
   const [html, text] = await Promise.all([render(element), render(element, { plainText: true })]);
   return { html, text };
+}
+
+async function renderEmail(props: Omit<IgniteEmailProps, "appUrl">) {
+  return renderTemplate(IgniteEmail({ ...props, appUrl: appUrl() } as IgniteEmailProps));
 }
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
@@ -67,4 +71,29 @@ export async function trySendEmail(args: SendArgs) {
   } catch (err) {
     console.error("[email] unexpected error", err);
   }
+}
+
+export type TemplateMessage = { to: string; subject: string; element: ReactElement };
+
+/**
+ * Sends individually rendered emails (each person gets their own content) through the
+ * Resend batch API, 100 per call. Returns the addresses that were accepted.
+ */
+export async function sendTemplateBatch(messages: TemplateMessage[]) {
+  const accepted: string[] = [];
+  if (!resend) {
+    for (const m of messages) {
+      console.info(`[email:dev] to=${m.to} subject="${m.subject}"`);
+      accepted.push(m.to);
+    }
+    return { accepted, dev: true };
+  }
+  for (let i = 0; i < messages.length; i += 100) {
+    const chunk = messages.slice(i, i + 100);
+    const bodies = await Promise.all(chunk.map((m) => renderTemplate(m.element)));
+    const { error } = await resend.batch.send(chunk.map((m, j) => ({ from: FROM, to: m.to, subject: m.subject, ...bodies[j] })));
+    if (error) console.error("[email] batch failed", error);
+    else accepted.push(...chunk.map((m) => m.to));
+  }
+  return { accepted, dev: false };
 }

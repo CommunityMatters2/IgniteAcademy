@@ -31,7 +31,7 @@ import {
 } from "@/db/schema";
 import { auth } from "@/lib/auth";
 import { audit, awardPoints, notify } from "@/lib/activity";
-import { sendEmail, sendEmailToMany, trySendEmail } from "@/lib/email";
+import { sendEmail, sendEmailToMany, sendTemplateBatch, trySendEmail, type TemplateMessage } from "@/lib/email";
 import { appUrl } from "@/lib/env";
 import { inviteUser, resendInvite } from "@/lib/invites";
 import { requireAdmin, requireStaff, type Role } from "@/lib/session";
@@ -39,6 +39,15 @@ import { getSettings, saveSettings, type ProgramSettings } from "@/lib/settings"
 import { monthLabel, prettyDate, zonedToday, zonedWallToDate } from "@/lib/dates";
 import { maybeAwardVisitPoints } from "@/lib/clock";
 import { getEligibility } from "@/lib/eligibility";
+import {
+  adminDigestMessage,
+  buildAdminDigest,
+  buildStudentReminders,
+  SAMPLE_DIGEST,
+  SAMPLE_STUDENT_REMINDER,
+  sendReminders,
+  studentNudgeMessage,
+} from "@/lib/reminders";
 import { deleteStoredFile } from "@/lib/storage";
 import { normalizeUrl } from "@/lib/forms";
 import type { ActionState } from "@/lib/utils";
@@ -1149,4 +1158,43 @@ export async function deleteCohortAction(fd: FormData) {
   await db.delete(cohort).where(eq(cohort.id, id));
   await audit(me.id, "cohort.delete", { type: "cohort", id });
   revalidatePath("/admin/settings");
+}
+
+/* ───────────────────────── Reminder emails ───────────────────────── */
+
+export async function sendRemindersAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  if (fd.get("confirm") !== "on") return { error: "Tick the box to confirm you've checked the preview." };
+  const force = fd.get("force") === "on";
+  const res = await sendReminders({ force });
+  await audit(me.id, "reminders.send", undefined, { ...res, force });
+  revalidatePath("/admin/reminders");
+  const total = res.students + res.admins;
+  if (!total) {
+    return { ok: true, message: res.skippedRecent ? "Everyone on the list was emailed recently, so nothing was sent." : "Nobody needs a reminder right now. 🎉" };
+  }
+  const parts = [`${res.students} student${res.students === 1 ? "" : "s"}`, `${res.admins} admin${res.admins === 1 ? "" : "s"}`];
+  return {
+    ok: true,
+    message: `${res.dev ? "Logged (no email key set)" : "Sent"}: ${parts.join(" and ")}${res.skippedRecent ? ` · ${res.skippedRecent} skipped (emailed recently)` : ""}.`,
+  };
+}
+
+/** Sends one example of either email to the signed-in admin only. */
+export async function sendTestReminderAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const kind = str(fd.get("kind"));
+  let message: TemplateMessage;
+  if (kind === "student") {
+    const list = await buildStudentReminders({ withLinks: false });
+    const sample = list.find((s) => !s.todos.some((t) => t.key === "activate")) ?? list[0] ?? SAMPLE_STUDENT_REMINDER();
+    message = studentNudgeMessage(sample);
+  } else {
+    const items = await buildAdminDigest();
+    message = adminDigestMessage(me, items.length ? items : SAMPLE_DIGEST());
+  }
+  const res = await sendTemplateBatch([{ ...message, to: me.email, subject: `[Test] ${message.subject}` }]);
+  if (!res.accepted.length) return { error: "The test email couldn't be sent. Check the Resend settings." };
+  await audit(me.id, "reminders.test", undefined, { kind });
+  return { ok: true, message: res.dev ? `Logged a test for ${me.email} (no email key set).` : `Test sent to ${me.email}. Check your inbox!` };
 }

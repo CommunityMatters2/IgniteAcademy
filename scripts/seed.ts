@@ -69,7 +69,10 @@ async function main() {
   }
 
   // Optional demo accounts + sample activity for testing (set SEED_DEMO_PASSWORD).
-  if (process.env.SEED_DEMO_PASSWORD) {
+  // Never on the live site: the build runs this seed, so a stray env var would add fake students.
+  if (process.env.SEED_DEMO_PASSWORD && process.env.VERCEL_ENV === "production") {
+    console.warn("⚠ SEED_DEMO_PASSWORD is set in production — skipping demo accounts. Remove that variable.");
+  } else if (process.env.SEED_DEMO_PASSWORD) {
     const { seedDemo } = await import("./demo-data");
     await seedDemo(process.env.SEED_DEMO_PASSWORD);
   }

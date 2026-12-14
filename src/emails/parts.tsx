@@ -20,6 +20,9 @@ export const C = {
   gold: "#FDDD5A",
 };
 
+/** Bump when public/email/*.gif changes, so inboxes and image proxies fetch the new art. */
+export const BANNER_VERSION = 2;
+
 const font = "'Helvetica Neue', Helvetica, Arial, sans-serif";
 
 const motion = `

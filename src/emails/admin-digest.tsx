@@ -1,5 +1,5 @@
 import { Column, Link, Row, Section, Text } from "@react-email/components";
-import { C, Cta, Eyebrow, Footer, Lead, Pad, Shell, Title } from "./parts";
+import { BANNER_VERSION, C, Cta, Eyebrow, Footer, Lead, Pad, Shell, Title } from "./parts";
 
 export type DigestItem = { key: string; emoji: string; label: string; count: number; href: string };
 
@@ -30,7 +30,7 @@ export function AdminDigest({ appUrl, firstName, items }: AdminDigestProps) {
   for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
 
   return (
-    <Shell preview={items.map((i) => `${i.count} ${i.label.toLowerCase()}`).join(" · ")} hero={`${appUrl}/email/admin-hero.gif`} heroAlt="Your IGNITE review list">
+    <Shell preview={items.map((i) => `${i.count} ${i.label.toLowerCase()}`).join(" · ")} hero={`${appUrl}/email/admin-hero.gif?v=${BANNER_VERSION}`} heroAlt="IGNITE Academy logo">
       <Pad>
         <Eyebrow>Staff digest</Eyebrow>
         <Title>

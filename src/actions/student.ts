@@ -247,8 +247,18 @@ function readPosition(fd: FormData) {
   return { lat: num("lat"), lng: num("lng"), accuracy: num("accuracy") };
 }
 
+/** Postgres unique-violation (23505), whether raw or wrapped by Drizzle as `cause`. */
+function isUniqueViolation(err: unknown) {
+  const e = err as { code?: string; cause?: { code?: string } } | null;
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}
+
+const IMPERSONATING_CLOCK = "You're viewing as this student. Staff can fix hours from Admin → Clock instead.";
+
 export async function clockInAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  const { user: me } = await requireStudent();
+  const { user: me, impersonating } = await requireStudent();
+  // An admin "viewing as" a student must never create attendance records in their name.
+  if (impersonating) return { error: IMPERSONATING_CLOCK };
   const settings = await getSettings();
   if (!settings.clock.enabled) return { error: "Clock-in is turned off right now." };
   const pos = readPosition(fd);
@@ -264,9 +274,12 @@ export async function clockInAction(_: ActionState, fd: FormData): Promise<Actio
       inDistanceM: check.distanceM,
       inAccuracyM: check.accuracyM,
     });
-  } catch {
+  } catch (err) {
     // The unique index allows one open visit per day; a double tap lands here.
-    return { error: "You're already clocked in." };
+    if (isUniqueViolation(err)) return { error: "You're already clocked in." };
+    // Anything else (database down, …) must not be reported as a successful clock-in.
+    console.error("[clock-in] failed", err);
+    return { error: "We couldn't save your clock-in. Check your connection and tap again." };
   }
   revalidatePath("/home");
   revalidatePath("/clock");
@@ -274,7 +287,8 @@ export async function clockInAction(_: ActionState, fd: FormData): Promise<Actio
 }
 
 export async function clockOutAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  const { user: me } = await requireStudent();
+  const { user: me, impersonating } = await requireStudent();
+  if (impersonating) return { error: IMPERSONATING_CLOCK };
   const settings = await getSettings();
   const open = await getOpenToday(me.id);
   if (!open) return { error: "You're not clocked in today." };

@@ -17,7 +17,7 @@
     "@electric-sql/pglite": "^0.5.10",
     "@neondatabase/serverless": "^1.2.0",
     "@react-email/components": "^1.0.12",
-    "@vercel/blob": "^2.8.2",
+    "@vercel/blob": "^2.9.0",
     "better-auth": "^1.7.11",
     "canvas-confetti": "^1.9.4",
     "class-variance-authority": "^0.7.1",
@@ -26,7 +26,7 @@
     "drizzle-orm": "^0.45.4",
     "lucide-react": "^1.59.0",
     "motion": "^14.4.0",
-    "next": "16.4.2",
+    "next": "^16.5.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "resend": "^6.34.1",
@@ -46,12 +46,17 @@
     "dotenv": "^18.0.8",
     "drizzle-kit": "^0.31.11",
     "eslint": "^9",
-    "eslint-config-next": "16.4.2",
+    "eslint-config-next": "^16.5.1",
     "tailwindcss": "^4",
     "tsx": "^4.23.15",
     "typescript": "^5"
   },
   "engines": {
     "node": ">=22"
+  },
+  "overrides": {
+    "@vercel/cli-config": {
+      "zod": "^4.6.7"
+    }
   }
 }

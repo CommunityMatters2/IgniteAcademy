@@ -54,7 +54,9 @@ Next.js 16 (App Router, Cache Components, Server Actions) · React 19 · Tailwin
    ADMIN_EMAIL=you@cm2.org ADMIN_NAME="Your Name" ADMIN_PASSWORD="a-strong-password" npm run db:seed
    ```
    The seed also adds 10 starter badges and a grading period.
-7. **Email**: in Resend, verify CM2's domain and set `EMAIL_FROM` to an address on it. Until then emails only reach the Resend account owner. Invites and verification requests still show a copyable link, so staff can text it.
+7. **Turn on clock-in**: clock-in stays off until the program location is set. Sign in as the admin on a phone **at the program site**, go to **Admin → Settings → Clock in / out**, tap **Use my current location**, then **Save**. Students must be within the radius (150 m by default) to clock in or out.
+8. **Never set `SEED_DEMO_PASSWORD` in production.** It adds demo students, and the seed now refuses to create them in production.
+9. **Email**: in Resend, verify CM2's domain and set `EMAIL_FROM` to an address on it. Until then emails only reach the Resend account owner. Invites and verification requests still show a copyable link, so staff can text it.
 
 ## Local development
 ```bash

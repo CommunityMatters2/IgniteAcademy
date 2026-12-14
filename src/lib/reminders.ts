@@ -159,7 +159,7 @@ export async function buildStudentReminders({ withLinks = true } = {}): Promise<
     }
     const last = lastVisits.find((v) => v.userId === s.id)?.last ?? null;
     const settledIn = s.p?.onboardedAt && s.p.onboardedAt.getTime() < Date.now() - INACTIVE_DAYS * 86_400_000;
-    if (clockReady && settledIn && (!last || last < weekAgo)) {
+    if (clockReady && settledIn && (!last || last <= weekAgo)) {
       clock.push({
         key: "inactive",
         emoji: "📍",
@@ -256,7 +256,15 @@ export function adminDigestMessage(to: { name: string; email: string }, items: D
   };
 }
 
-export type SendSummary = { students: number; admins: number; skippedRecent: number; dev: boolean };
+export type SendSummary = {
+  students: number;
+  admins: number;
+  skippedRecent: number;
+  /** Emails Resend rejected (not logged, so the next send retries them). */
+  failed: number;
+  error: string | null;
+  dev: boolean;
+};
 
 /** Builds and sends both reminder emails, and logs who got what. */
 export async function sendReminders({ force = false } = {}): Promise<SendSummary> {
@@ -289,6 +297,8 @@ export async function sendReminders({ force = false } = {}): Promise<SendSummary
     students: logs.filter((l) => l.kind === "student_nudge").length,
     admins: logs.filter((l) => l.kind === "admin_digest").length,
     skippedRecent,
+    failed: res.failed.length,
+    error: res.error,
     dev: res.dev,
   };
 }

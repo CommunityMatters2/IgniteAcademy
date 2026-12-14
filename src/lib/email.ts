@@ -77,23 +77,28 @@ export type TemplateMessage = { to: string; subject: string; element: ReactEleme
 
 /**
  * Sends individually rendered emails (each person gets their own content) through the
- * Resend batch API, 100 per call. Returns the addresses that were accepted.
+ * Resend batch API, 100 per call. Returns the addresses Resend accepted and the ones it rejected.
  */
 export async function sendTemplateBatch(messages: TemplateMessage[]) {
   const accepted: string[] = [];
+  const failed: string[] = [];
+  let lastError: string | null = null;
   if (!resend) {
     for (const m of messages) {
       console.info(`[email:dev] to=${m.to} subject="${m.subject}"`);
       accepted.push(m.to);
     }
-    return { accepted, dev: true };
+    return { accepted, failed, error: lastError, dev: true };
   }
   for (let i = 0; i < messages.length; i += 100) {
     const chunk = messages.slice(i, i + 100);
     const bodies = await Promise.all(chunk.map((m) => renderTemplate(m.element)));
     const { error } = await resend.batch.send(chunk.map((m, j) => ({ from: FROM, to: m.to, subject: m.subject, ...bodies[j] })));
-    if (error) console.error("[email] batch failed", error);
-    else accepted.push(...chunk.map((m) => m.to));
+    if (error) {
+      console.error("[email] batch failed", error);
+      failed.push(...chunk.map((m) => m.to));
+      lastError = error.message;
+    } else accepted.push(...chunk.map((m) => m.to));
   }
-  return { accepted, dev: false };
+  return { accepted, failed, error: lastError, dev: false };
 }

@@ -1170,6 +1170,11 @@ export async function sendRemindersAction(_: ActionState, fd: FormData): Promise
   await audit(me.id, "reminders.send", undefined, { ...res, force });
   revalidatePath("/admin/reminders");
   const total = res.students + res.admins;
+  if (res.failed) {
+    return {
+      error: `${res.failed} email${res.failed === 1 ? "" : "s"} couldn't be sent${total ? ` (${total} went out)` : ""}: ${res.error ?? "Resend rejected them"}. Check the Resend settings and try again.`,
+    };
+  }
   if (!total) {
     return { ok: true, message: res.skippedRecent ? "Everyone on the list was emailed recently, so nothing was sent." : "Nobody needs a reminder right now. 🎉" };
   }
@@ -1194,7 +1199,7 @@ export async function sendTestReminderAction(_: ActionState, fd: FormData): Prom
     message = adminDigestMessage(me, items.length ? items : SAMPLE_DIGEST());
   }
   const res = await sendTemplateBatch([{ ...message, to: me.email, subject: `[Test] ${message.subject}` }]);
-  if (!res.accepted.length) return { error: "The test email couldn't be sent. Check the Resend settings." };
+  if (!res.accepted.length) return { error: `The test email couldn't be sent: ${res.error ?? "unknown error"}. Check the Resend settings.` };
   await audit(me.id, "reminders.test", undefined, { kind });
   return { ok: true, message: res.dev ? `Logged a test for ${me.email} (no email key set).` : `Test sent to ${me.email}. Check your inbox!` };
 }

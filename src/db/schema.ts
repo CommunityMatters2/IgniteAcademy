@@ -522,6 +522,26 @@ export const setting = pgTable("setting", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/* ───────────────────────── Reminder emails ───────────────────────── */
+
+export type ReminderKind = "student_nudge" | "admin_digest";
+
+/** One row per reminder email sent, so nobody is emailed the same kind twice in a few days. */
+export const reminderLog = pgTable(
+  "reminder_log",
+  {
+    id: id(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<ReminderKind>().notNull(),
+    /** Short summary of what the email asked for (e.g. ["report", "clock_out"]). */
+    items: jsonb("items").$type<string[]>().notNull().default([]),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("reminder_user_kind_idx").on(t.userId, t.kind, t.sentAt)],
+);
+
 /* ───────────────────────── Community feed ───────────────────────── */
 
 export const REACTIONS = ["fire", "heart", "clap", "laugh", "hundred"] as const;

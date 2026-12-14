@@ -38,6 +38,7 @@ This session focuses on **grades and school attendance**: IGNITE is a privilege,
 ### Automations (Vercel Cron)
 - `/api/cron/birthdays`: daily birthday email, bonus points and in-app notification
 - `/api/cron/reminders`: daily reminder email for tutoring sessions in the next 24 hours
+- `/api/cron/weekly-reminders`: Monday-morning reminder emails. Students get a short to-do list (account setup, report card, check-ins, counselor, profile) plus clock reminders (forgotten clock-outs, no visit in 7+ days). Admins get a digest of everything waiting for review. Preview, test or send them any time from **Admin → Reminder emails**. Nobody gets the same email twice within 3 days. The animated banners in `public/email/` are made by `npx tsx scripts/make-email-art.ts`.
 
 ## Tech
 Next.js 16 (App Router, Cache Components, Server Actions) · React 19 · Tailwind CSS v4 · Better Auth (email + password, admin plugin) · Drizzle ORM · Neon Postgres · Vercel Blob (private) · Resend + React Email · Motion · Vaul.

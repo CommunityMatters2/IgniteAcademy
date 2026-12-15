@@ -22,8 +22,8 @@ import { MonthlyCheckinEmail, type MonthlyCheckinEmailProps, type MonthlyItem } 
 import { getEligibilityMap, type Eligibility } from "@/lib/eligibility";
 import { sendTemplateBatch, type TemplateMessage } from "@/lib/email";
 import { appUrl } from "@/lib/env";
-import { addDaysIso, monthLabel, prettyDate, shiftMonth, zonedToday } from "@/lib/dates";
-import { dueDateFor, prettyDue, requiredMonth, shortMonth } from "@/lib/monthly";
+import { addDaysIso, monthLabel, prettyDate, zonedToday } from "@/lib/dates";
+import { prettyDue, requiredMonth, shortMonth } from "@/lib/monthly";
 import { getActivationLink } from "@/lib/invites";
 import { getSettings } from "@/lib/settings";
 
@@ -381,10 +381,6 @@ function monthlyProps(firstName: string, elig: Eligibility): Omit<MonthlyCheckin
     due: p.due,
     overdue: p.overdue,
     items,
-    calendar: [0, 1, 2, 3].map((i) => {
-      const m = shiftMonth(p.month, i);
-      return { month: shortMonth(m).slice(0, 3), due: prettyDate(dueDateFor(m), "MMM d") };
-    }),
   };
 }
 
@@ -419,7 +415,7 @@ export function monthlyCheckinMessage(r: { email: string; firstName: string; pro
     to: r.email,
     subject: r.props.overdue
       ? `${r.firstName}, your ${r.props.monthName} school check-in is due 📅 (+ meet IGNITE AI ✨)`
-      : `${r.firstName}, school check-ins are now monthly 📅 (+ meet IGNITE AI ✨)`,
+      : `${r.firstName}, your ${r.props.monthName} school check-in 📅 (+ meet IGNITE AI ✨)`,
     element: MonthlyCheckinEmail({ appUrl: appUrl(), ...r.props }),
   };
 }
@@ -440,10 +436,6 @@ export function sampleMonthlyCheckin(firstName = "Jordan"): Omit<MonthlyCheckinE
       { key: "report", emoji: "📚", label: "Report card / grades", hint: `Upload your ${name} grades for every class.`, state: "missing", href: abs("/school?add=monthly&step=grades") },
       { key: "gpa", emoji: "🏅", label: "GPA", hint: `Upload your ${name} GPA screenshot.`, state: "missing", href: abs("/school?add=monthly&step=gpa") },
     ],
-    calendar: [0, 1, 2, 3].map((i) => {
-      const m = shiftMonth(month, i);
-      return { month: shortMonth(m).slice(0, 3), due: prettyDate(dueDateFor(m), "MMM d") };
-    }),
   };
 }
 

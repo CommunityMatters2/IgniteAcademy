@@ -16,8 +16,6 @@ export type MonthlyCheckinEmailProps = {
   overdue: boolean;
   /** Attendance, report card, GPA (and counselor when it's missing). */
   items: MonthlyItem[];
-  /** The next few due dates, first one = this check-in. */
-  calendar: { month: string; due: string }[];
 };
 
 const STATE = {
@@ -68,26 +66,8 @@ function ItemRow({ item, i }: { item: MonthlyItem; i: number }) {
   );
 }
 
-function StepRow({ n, title, body }: { n: number; title: string; body: string }) {
-  return (
-    <Row style={{ margin: "0 0 12px" }}>
-      <Column style={{ width: 40, verticalAlign: "top" }}>
-        <Text
-          style={{ width: 28, height: 28, lineHeight: "28px", textAlign: "center", borderRadius: 999, backgroundColor: C.green, color: C.bg, fontSize: 14, fontWeight: 800, margin: 0 }}
-        >
-          {n}
-        </Text>
-      </Column>
-      <Column style={{ verticalAlign: "top" }}>
-        <Text style={{ color: C.text, fontSize: 15, lineHeight: "20px", fontWeight: 700, margin: "3px 0 0" }}>{title}</Text>
-        <Text style={{ color: C.muted, fontSize: 13, lineHeight: "19px", margin: "2px 0 0" }}>{body}</Text>
-      </Column>
-    </Row>
-  );
-}
-
 /** Personal "your monthly school check-in" email, with the IGNITE AI launch announcement. */
-export function MonthlyCheckinEmail({ appUrl, firstName, monthName, periodLabel, due, overdue, items, calendar }: MonthlyCheckinEmailProps) {
+export function MonthlyCheckinEmail({ appUrl, firstName, monthName, periodLabel, due, overdue, items }: MonthlyCheckinEmailProps) {
   const todo = items.filter((i) => i.state === "missing" || i.state === "failed").length;
   const preview = overdue
     ? `Your ${monthName} school check-in is due — attendance, report card & GPA. Plus: meet IGNITE AI ✨`
@@ -99,9 +79,8 @@ export function MonthlyCheckinEmail({ appUrl, firstName, monthName, periodLabel,
         <Eyebrow color={overdue ? C.gold : C.green}>{overdue ? "Action needed" : "Monthly check-in"}</Eyebrow>
         <Title>Hey {firstName} 👋</Title>
         <Lead>
-          Good news: <b style={{ color: C.text }}>no more weekly check-ins!</b> Now it&apos;s just <b style={{ color: C.text }}>one upload a month</b> —
-          your attendance, report card and GPA, all in one place.
-          {todo > 0 ? ` You have ${todo === 1 ? "1 thing" : `${todo} things`} left to stay in good standing:` : ""}
+          Your school check-in is <b style={{ color: C.text }}>once a month</b>: attendance, report card and GPA, all in one place.
+          {todo > 0 ? ` You have ${todo === 1 ? "1 thing" : `${todo} things`} left:` : ""}
         </Lead>
 
         {/* The same block students see on their IGNITE status card */}
@@ -145,41 +124,6 @@ export function MonthlyCheckinEmail({ appUrl, firstName, monthName, periodLabel,
 
         <Section style={{ height: 18 }} />
         <Cta href={`${appUrl}/school?add=monthly`}>{todo ? `Start my ${monthName} check-in  →` : "Open my check-in  →"}</Cta>
-
-        {/* How it works */}
-        <Eyebrow>How it works · 2 minutes</Eyebrow>
-        <StepRow n={1} title="Attendance & tardies" body="In Infinite Campus, open Attendance and screenshot the whole month. Up to 3 pictures." />
-        <StepRow n={2} title="Report card / grades" body="Screenshot your grades for every class. Up to 6 pictures, so no class gets cut off." />
-        <StepRow n={3} title="GPA" body="Screenshot your GPA. If your school doesn't show one, just tick the box." />
-
-        {/* Due dates */}
-        <Eyebrow>Due dates · first Monday of every month</Eyebrow>
-        <Section>
-          <Row>
-            {calendar.map((c, i) => (
-              <Column key={c.month} style={{ width: `${100 / calendar.length}%`, padding: "0 3px", verticalAlign: "top" }}>
-                <Section
-                  style={{
-                    backgroundColor: i === 0 ? (overdue ? "#3A3418" : "#0F2A1D") : C.tile,
-                    border: `1px solid ${i === 0 ? (overdue ? C.gold : C.green) : C.line}`,
-                    borderRadius: 14,
-                    padding: "10px 4px",
-                    textAlign: "center",
-                  }}
-                >
-                  <Text style={{ color: C.muted, fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.5, margin: 0 }}>{c.month}</Text>
-                  <Text style={{ color: i === 0 ? (overdue ? C.gold : C.green) : C.text, fontSize: 14, fontWeight: 800, margin: "4px 0 0" }}>{c.due}</Text>
-                  {i === 0 && (
-                    <Text style={{ color: overdue ? C.gold : C.green, fontSize: 10, fontWeight: 800, margin: "3px 0 0" }}>{overdue ? "DUE NOW" : "NEXT"}</Text>
-                  )}
-                </Section>
-              </Column>
-            ))}
-          </Row>
-        </Section>
-        <Text style={{ color: C.faint, fontSize: 12, lineHeight: "18px", margin: "10px 0 0", textAlign: "center" }}>
-          Each check-in covers the month before. Approved check-ins earn Scholar of the Month points ⭐
-        </Text>
 
         {/* IGNITE AI launch */}
         <Section style={{ height: 26 }} />

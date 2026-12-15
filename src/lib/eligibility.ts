@@ -9,8 +9,20 @@ import { getSettings, type ProgramSettings } from "@/lib/settings";
 export type EligibilityStatus = "eligible" | "needs_action" | "on_hold";
 export type CheckState = "done" | "pending" | "missing" | "failed";
 /** `href` is the student's page; `adminHref` is where staff go to act on it. */
-export type Check = { key: string; label: string; state: CheckState; hint: string; href: string; adminHref: string; adminHint: string };
-export type Eligibility = { status: EligibilityStatus; checks: Check[]; overridden: boolean; note: string | null };
+export type Check = {
+  key: string;
+  label: string;
+  state: CheckState;
+  hint: string;
+  href: string;
+  adminHref: string;
+  adminHint: string;
+  /** "monthly" items belong to this month's school check-in and reset every month. */
+  group?: "monthly";
+};
+/** The month the school check-in items are about, for the card header. */
+export type MonthlyPeriod = { month: string; label: string; due: string; overdue: boolean };
+export type Eligibility = { status: EligibilityStatus; checks: Check[]; overridden: boolean; note: string | null; period?: MonthlyPeriod };
 
 export const SCHOOL_STATUS_LABEL: Record<SchoolStatus, string> = {
   in_school: "In school",
@@ -35,60 +47,76 @@ type Inputs = {
   today: string;
 };
 
-/** The monthly school check-in requirement, judged on the latest month whose due date has passed. */
-function monthlyCheck(i: Inputs, s: ProgramSettings): Check {
+/** The three uploads in each month's school check-in. They're sent together, so they share a review status. */
+const MONTHLY_PARTS = [
+  { key: "attendance", step: "attendance", label: "Attendance & tardies", what: "attendance & tardies screenshot" },
+  { key: "report", step: "grades", label: "Report card / grades", what: "grades for every class" },
+  { key: "gpa", step: "gpa", label: "GPA", what: "GPA screenshot" },
+] as const;
+export const MONTHLY_KEYS: string[] = MONTHLY_PARTS.map((p) => p.key);
+
+/**
+ * The monthly school check-in, shown as three items (attendance, report card, GPA) that reset every month.
+ * Judged on the latest month whose due date has passed; before the first required month, nothing is due.
+ */
+function monthlyChecks(i: Inputs, s: ProgramSettings): { checks: Check[]; period: MonthlyPeriod } {
   const byMonth = new Map(i.checkins.map((c) => [c.month, c]));
   const required = requiredMonth(i.today);
   const upcoming = dueMonth(i.today);
-  const base = { key: "monthly", label: "Monthly school check-in", href: "/school?add=monthly", adminHref: "#school-records" };
+  const notStarted = required < s.monthlyStartMonth;
+  const month = notStarted ? (upcoming >= s.monthlyStartMonth ? upcoming : s.monthlyStartMonth) : required;
+  const c = byMonth.get(month);
+  const name = shortMonth(month);
+  const label = monthLabel(month);
+  const overdue = !notStarted && !c;
+  const period: MonthlyPeriod = {
+    month,
+    label: `${label} check-in`,
+    due: notStarted || c ? `Due ${prettyDue(month)}` : `Was due ${prettyDue(month)}`,
+    overdue,
+  };
 
-  // Nothing overdue yet (the program's first required month hasn't come due).
-  if (required < s.monthlyStartMonth) {
-    const first = upcoming >= s.monthlyStartMonth ? upcoming : s.monthlyStartMonth;
-    const c = byMonth.get(first);
+  const checks = MONTHLY_PARTS.map((part): Check => {
+    const base = {
+      key: part.key,
+      label: part.label,
+      group: "monthly" as const,
+      href: `/school?add=monthly&step=${part.step}`,
+      adminHref: c?.status === "pending" ? "/admin/reviews?tab=monthly" : "#school-records",
+    };
+    if (c?.status === "approved" && c.allPassing === false && part.key === "report")
+      return {
+        ...base,
+        state: "failed",
+        hint: `A ${name} grade isn't passing yet. Let's get you tutoring support.`,
+        adminHint: `${label}: approved, but not all classes are passing.`,
+      };
+    if (c?.status === "approved") return { ...base, state: "done", hint: `${name} approved ✓`, adminHint: `${label}: approved.` };
     if (c?.status === "pending")
-      return { ...base, state: "pending", hint: `${shortMonth(first)} check-in sent — staff are reviewing it.`, adminHref: "/admin/reviews?tab=monthly", adminHint: `${monthLabel(first)} check-in waiting for review.` };
-    const hint = c?.status === "approved" ? `${shortMonth(first)} check-in approved. Great work!` : `First check-in: ${monthLabel(first)}, due ${prettyDue(first)}.`;
-    return { ...base, state: "done", hint, adminHint: c?.status === "approved" ? `${monthLabel(first)} approved.` : `Not due yet — first check-in (${monthLabel(first)}) is due ${prettyDue(first)}.` };
-  }
-
-  const c = byMonth.get(required);
-  const label = monthLabel(required);
-  const next = upcoming !== required && !byMonth.has(upcoming) ? ` Next: ${shortMonth(upcoming)} check-in due ${prettyDue(upcoming)}.` : "";
-  if (c?.status === "approved" && c.allPassing === false)
-    return {
-      ...base,
-      state: "failed",
-      hint: `Your ${shortMonth(required)} grades show a class not passing. Let's get you tutoring support.`,
-      adminHint: `${label} check-in approved, but not all classes are passing.`,
-    };
-  if (c?.status === "approved")
-    return { ...base, state: "done", hint: `${shortMonth(required)} check-in approved. Great work!${next}`, adminHint: `${label} check-in approved.` };
-  if (c?.status === "pending")
-    return {
-      ...base,
-      state: "pending",
-      hint: `${shortMonth(required)} check-in sent — staff are reviewing it.`,
-      adminHref: "/admin/reviews?tab=monthly",
-      adminHint: `${label} check-in waiting for review — open the review queue.`,
-    };
-  if (c?.status === "rejected")
+      return { ...base, state: "pending", hint: `${name} sent — staff are reviewing it.`, adminHint: `${label}: waiting for review.` };
+    if (c?.status === "rejected")
+      return {
+        ...base,
+        state: "missing",
+        hint: `Staff asked for a fix — check their note.`,
+        adminHint: `${label}: sent back, waiting for the student to resubmit.`,
+      };
+    // Nothing due yet: show what's coming without counting it against the student.
+    if (notStarted)
+      return { ...base, state: "done", hint: `Not due yet — upload your ${name} ${part.what} by ${prettyDue(month)}.`, adminHint: `Not due yet (${label}, due ${prettyDue(month)}).` };
     return {
       ...base,
       state: "missing",
-      hint: `Your ${shortMonth(required)} check-in needs a fix — check the note from staff.`,
-      adminHint: `${label} check-in sent back — waiting for the student to resubmit.`,
+      hint: `Upload your ${name} ${part.what}.`,
+      adminHint: `No ${label} upload (was due ${prettyDue(month)}).`,
     };
-  return {
-    ...base,
-    state: "missing",
-    hint: `Upload your ${shortMonth(required)} attendance, grades & GPA (was due ${prettyDue(required)}).`,
-    adminHint: `No ${label} check-in yet (was due ${prettyDue(required)}).`,
-  };
+  });
+  return { checks, period };
 }
 
 export function evaluate(i: Inputs, s: ProgramSettings): Eligibility {
   const checks: Check[] = [];
+  let period: MonthlyPeriod | undefined;
   const schoolStatus = i.profile?.schoolStatus ?? "in_school";
 
   if (schoolStatus !== "in_school") {
@@ -103,7 +131,11 @@ export function evaluate(i: Inputs, s: ProgramSettings): Eligibility {
       adminHint: `Not required — marked ${SCHOOL_STATUS_LABEL[schoolStatus]}.`,
     });
   } else {
-    if (s.requireMonthlyCheckin) checks.push(monthlyCheck(i, s));
+    if (s.requireMonthlyCheckin) {
+      const m = monthlyChecks(i, s);
+      checks.push(...m.checks);
+      period = m.period;
+    }
 
     if (s.requireCounselor) {
       const ok = Boolean(i.profile?.counselorEmail && i.profile?.counselorName);
@@ -121,12 +153,12 @@ export function evaluate(i: Inputs, s: ProgramSettings): Eligibility {
 
   const override = i.profile?.eligibilityOverride;
   if (override === "eligible" || override === "on_hold") {
-    return { status: override, checks, overridden: true, note: i.profile?.eligibilityNote ?? null };
+    return { status: override, checks, overridden: true, note: i.profile?.eligibilityNote ?? null, period };
   }
   let status: EligibilityStatus = "eligible";
   if (checks.some((c) => c.state === "failed")) status = "on_hold";
   else if (checks.some((c) => c.state !== "done")) status = "needs_action";
-  return { status, checks, overridden: false, note: null };
+  return { status, checks, overridden: false, note: null, period };
 }
 
 /** Months the eligibility check may look at (required, due and the first month). */

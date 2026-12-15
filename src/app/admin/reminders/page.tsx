@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
-import { Mail, MailCheck, Send, Users } from "lucide-react";
+import { CalendarCheck, Mail, MailCheck, Send, Sparkles, Users } from "lucide-react";
 import { AdminForm } from "@/components/admin/admin-forms";
 import { SubmitButton, Switch } from "@/components/ui/form";
 import { Card, CardTitle, EmptyState, PageHeader, Pill, SectionTitle, Stat } from "@/components/ui/primitives";
-import { sendRemindersAction, sendTestReminderAction } from "@/actions/admin";
+import { sendMonthlyCheckinEmailsAction, sendMonthlyCheckinTestAction, sendRemindersAction, sendTestReminderAction } from "@/actions/admin";
 import { renderTemplate } from "@/lib/email";
 import { prettyDate } from "@/lib/dates";
 import {
   adminDigestMessage,
   buildAdminDigest,
+  buildMonthlyCheckinEmails,
   buildStudentReminders,
+  monthlyCheckinMessage,
+  sampleMonthlyCheckin,
   getAdminRecipients,
   getRecentReminderSends,
   REMINDER_COOLDOWN_DAYS,
@@ -36,7 +39,8 @@ function Preview({ title, subject, html }: { title: string; subject: string; htm
 
 export default async function RemindersAdmin() {
   const { user: me } = await requireAdmin();
-  const [students, digest, admins, recent] = await Promise.all([
+  const [monthly, students, digest, admins, recent] = await Promise.all([
+    buildMonthlyCheckinEmails(),
     buildStudentReminders({ withLinks: false }),
     buildAdminDigest(),
     getAdminRecipients(),
@@ -48,6 +52,8 @@ export default async function RemindersAdmin() {
   const adminMsg = adminDigestMessage(me, digest.length ? digest : SAMPLE_DIGEST());
   const [studentHtml, adminHtml] = await Promise.all([renderTemplate(studentMsg.element), renderTemplate(adminMsg.element)]);
   const digestTotal = digest.reduce((a, d) => a + d.count, 0);
+  const monthlyMsg = monthlyCheckinMessage(monthly[0] ?? { email: me.email, firstName: "Jordan", props: sampleMonthlyCheckin() });
+  const monthlyHtml = await renderTemplate(monthlyMsg.element);
 
   return (
     <div className="animate-rise">
@@ -55,6 +61,52 @@ export default async function RemindersAdmin() {
         title="Reminder emails"
         subtitle={`Friendly nudges for students with something to finish, and a to-review digest for admins. They also go out automatically every Monday morning. Nobody gets the same email twice within ${REMINDER_COOLDOWN_DAYS} days.`}
       />
+
+      {/* Monthly school check-in email + IGNITE AI announcement */}
+      <Card className="mb-8 border-brand/40">
+        <div className="grid gap-6 lg:grid-cols-5">
+          <div className="space-y-4 lg:col-span-2">
+            <div>
+              <p className="flex items-center gap-2 font-display text-lg font-semibold">
+                <CalendarCheck className="size-5 text-brand" /> Monthly check-in email
+                <Pill tone="gold">
+                  <Sparkles className="size-3" /> + IGNITE AI launch
+                </Pill>
+              </p>
+              <p className="mt-1 text-sm text-muted">
+                A personal email for every student whose monthly check-in needs action: their attendance, report card and GPA status,
+                the due dates, how to do it, and an announcement introducing IGNITE AI. Students who are approved, in review, GED or out of
+                school, or not activated yet are left out.
+              </p>
+            </div>
+            <Stat label="Students who need it" value={monthly.length} icon={<Users className="size-4" />} />
+            <AdminForm action={sendMonthlyCheckinTestAction}>
+              <SubmitButton size="sm" variant="secondary" pendingText="Sending…">
+                <Mail /> Send a test to me
+              </SubmitButton>
+            </AdminForm>
+            <AdminForm action={sendMonthlyCheckinEmailsAction} className="space-y-3">
+              <Switch name="force" label="Include students emailed in the last 3 days" />
+              <label className="flex items-start gap-3 rounded-2xl border border-border bg-surface-2 px-4 py-3 text-sm">
+                <input type="checkbox" name="confirm" required className="mt-0.5 size-4 accent-[var(--color-brand)]" />
+                I&apos;ve checked the preview and want to email {monthly.length} student{monthly.length === 1 ? "" : "s"}.
+              </label>
+              <SubmitButton block pendingText="Sending…" disabled={!monthly.length}>
+                <Send /> Send to {monthly.length} student{monthly.length === 1 ? "" : "s"}
+              </SubmitButton>
+            </AdminForm>
+            {monthly.length > 0 && (
+              <details className="text-sm">
+                <summary className="cursor-pointer font-semibold">Who gets it</summary>
+                <p className="mt-2 text-muted">{monthly.map((m) => m.firstName).join(", ")}</p>
+              </details>
+            )}
+          </div>
+          <div className="lg:col-span-3">
+            <Preview title={monthly[0] ? `Preview · ${monthly[0].firstName}` : "Preview · example"} subject={monthlyMsg.subject} html={monthlyHtml.html} />
+          </div>
+        </div>
+      </Card>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Students to nudge" value={students.length} icon={<Users className="size-4" />} />

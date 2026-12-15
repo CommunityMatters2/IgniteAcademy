@@ -17,8 +17,10 @@ This session focuses on **grades and school attendance**: IGNITE is a privilege,
 | **Ideas** | Suggest ideas and upvote them; status updates come from staff |
 | **Forms** | Paperless permission slips and surveys with finger-drawn e-signatures |
 | **Birthdays** | Confetti on your day, peer birthday wishes, upcoming birthdays |
+| **Ask IGNITE AI** | A chat helper (`/ask`) that knows the student's own checklist, check-in due dates, points, next tutoring session and forms, and explains how every page works. Sends homework to the Help Center |
 
 ### Admin console
+- **Ask IGNITE AI** (`/admin/ask`): program counts (eligibility, review queue, help requests, sessions) and how-to help for the console. Tutors get Help Center counts only
 - **Dashboard**: eligibility counts, review queue, tutoring this week, top 5, upcoming birthdays, recent activity
 - **Students & staff**:
   - Invite one person or bulk-invite from CSV
@@ -81,3 +83,11 @@ Without `BLOB_READ_WRITE_TOKEN`, uploads are saved to `./.uploads`. Without `RES
 - **Every page and server action re-checks the session and role** on the server; the proxy is only a fast redirect.
 - **Pausing an account** signs the student out everywhere. **Deleting an account** also deletes their uploaded files.
 - **Leaderboards show first name + last initial only**, and students can opt out completely.
+- **IGNITE AI** (`src/app/api/ai/route.ts`, `src/lib/ai/`):
+  - Signed-in users only, same-origin requests only, rate-limited per account (10 a minute, 80 a day, in memory per server instance).
+  - A student's AI sees only that student's own status (eligibility checklist, check-in dates, points, rank, badges, next session, open forms). It never sees grade or attendance photos or other students.
+  - Staff get program-wide counts only.
+  - Chats are not stored or logged.
+  - Replies render through a tiny safe markdown subset; links can only be https URLs or in-app paths.
+  - Runs on NVIDIA's API (Nemotron 3.5 Lightning) with `NVIDIA_API_KEY`. `IGNITE_AI_ENABLED=false` turns it off.
+  - To teach it about a new page, edit `src/lib/ai/knowledge.ts`.

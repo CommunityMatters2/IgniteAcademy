@@ -18,6 +18,7 @@ import {
   Menu,
   ScrollText,
   Settings,
+  Sparkles,
   Users,
 } from "lucide-react";
 import { Sheet, useSheet } from "@/components/ui/sheet";
@@ -34,6 +35,7 @@ export const adminGroups: { title: string; links: NavLink[] }[] = [
       { href: "/admin/reviews", label: "Review queue", icon: Inbox },
       { href: "/admin/clock", label: "Clock-ins", icon: Clock },
       { href: "/admin/users", label: "Students & staff", icon: Users },
+      { href: "/admin/ask", label: "Ask IGNITE AI", icon: Sparkles },
     ],
   },
   {

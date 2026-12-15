@@ -30,6 +30,7 @@ const tabs = [
 ];
 
 const quick = [
+  { href: "/ask", label: "Ask IGNITE AI", body: "What's left on my list? How do points work?", icon: Sparkles, tone: "bg-brand text-brand-fg" },
   { href: "/feed", label: "Post to the wall", body: "Share a win, a shout-out or a photo", icon: Flame, tone: "bg-[#ff8a3d] text-black" },
   { href: "/clock", label: "Clock in / out", body: "Log your time at IGNITE", icon: Clock, tone: "bg-brand text-brand-fg" },
   { href: "/school?add=monthly", label: "Monthly school check-in", body: "Attendance, grades & GPA — once a month", icon: CalendarCheck, tone: "bg-info text-white" },
@@ -103,6 +104,7 @@ const sideGroups = [
     title: "Support",
     links: [
       { href: "/help", label: "Help", icon: BookOpen },
+      { href: "/ask", label: "Ask IGNITE AI", icon: Sparkles },
       { href: "/voice", label: "Ideas", icon: Lightbulb },
     ],
   },

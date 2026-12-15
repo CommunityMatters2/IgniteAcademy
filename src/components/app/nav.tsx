@@ -32,8 +32,7 @@ const tabs = [
 const quick = [
   { href: "/feed", label: "Post to the wall", body: "Share a win, a shout-out or a photo", icon: Flame, tone: "bg-[#ff8a3d] text-black" },
   { href: "/clock", label: "Clock in / out", body: "Log your time at IGNITE", icon: Clock, tone: "bg-brand text-brand-fg" },
-  { href: "/school?add=report", label: "Upload report card", body: "Photo or PDF from this grading period", icon: GraduationCap, tone: "bg-brand text-brand-fg" },
-  { href: "/school?add=checkin", label: "Weekly attendance check-in", body: "Prove you're showing up on time", icon: CalendarCheck, tone: "bg-info text-white" },
+  { href: "/school?add=monthly", label: "Monthly school check-in", body: "Attendance, grades & GPA — once a month", icon: CalendarCheck, tone: "bg-info text-white" },
   { href: "/awards", label: "Awards & badges", body: "Your trophy case and points", icon: Award, tone: "bg-gold text-gold-fg" },
   { href: "/awards?claim=1", label: "Claim a badge", body: "Got your license? Passed a class? Show us", icon: Sparkles, tone: "bg-gold text-gold-fg" },
   { href: "/voice?add=1", label: "Share an idea", body: "Help shape what IGNITE does next", icon: Lightbulb, tone: "bg-[#c084fc] text-black" },

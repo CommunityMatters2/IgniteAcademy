@@ -3,32 +3,33 @@ import { and, asc, count, desc, eq, gte, inArray, isNotNull, ne, or, sql } from 
 import { db } from "@/db";
 import {
   announcement,
-  attendanceCheckin,
   form,
   formResponse,
   profile,
+  schoolCheckin,
   sessionSignup,
   tutorSession,
   user,
   userBadge,
 } from "@/db/schema";
-import { addDaysIso, daysUntilBirthday, weekOf, zonedToday } from "@/lib/dates";
+import { daysUntilBirthday, shiftMonth, zonedToday } from "@/lib/dates";
+import { dueMonth } from "@/lib/monthly";
 
-/** Consecutive weeks (ending this week or last week) with a non-rejected check-in. */
-export async function getCheckinStreak(userId: string) {
+/** Consecutive months (ending last month, or the month before while it's not due yet) with a sent, non-rejected check-in. */
+export async function getMonthlyStreak(userId: string) {
   const rows = await db
-    .select({ weekOf: attendanceCheckin.weekOf })
-    .from(attendanceCheckin)
-    .where(and(eq(attendanceCheckin.userId, userId), ne(attendanceCheckin.status, "rejected")))
-    .orderBy(desc(attendanceCheckin.weekOf))
-    .limit(60);
-  const weeks = new Set(rows.map((r) => r.weekOf));
-  let cursor = weekOf(zonedToday().iso);
-  if (!weeks.has(cursor)) cursor = addDaysIso(cursor, -7);
+    .select({ month: schoolCheckin.month })
+    .from(schoolCheckin)
+    .where(and(eq(schoolCheckin.userId, userId), ne(schoolCheckin.status, "rejected")))
+    .orderBy(desc(schoolCheckin.month))
+    .limit(36);
+  const months = new Set(rows.map((r) => r.month));
+  let cursor = dueMonth(zonedToday().iso);
+  if (!months.has(cursor)) cursor = shiftMonth(cursor, -1);
   let streak = 0;
-  while (weeks.has(cursor)) {
+  while (months.has(cursor)) {
     streak++;
-    cursor = addDaysIso(cursor, -7);
+    cursor = shiftMonth(cursor, -1);
   }
   return streak;
 }

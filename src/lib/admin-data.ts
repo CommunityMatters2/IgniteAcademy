@@ -1,7 +1,7 @@
 import "server-only";
 import { asc, count, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { attendanceCheckin, badgeClaim, cohort, helpRequest, invite, profile, reportCard, user } from "@/db/schema";
+import { attendanceCheckin, badgeClaim, cohort, helpRequest, invite, profile, reportCard, schoolCheckin, user } from "@/db/schema";
 
 export async function getStudents() {
   return db
@@ -20,6 +20,7 @@ export async function getStudents() {
       onboardedAt: profile.onboardedAt,
       birthday: profile.birthday,
       preferredName: profile.preferredName,
+      schoolStatus: profile.schoolStatus,
     })
     .from(user)
     .leftJoin(profile, eq(profile.userId, user.id))
@@ -27,13 +28,22 @@ export async function getStudents() {
 }
 
 export async function getPendingCounts() {
-  const [[cards], [checkins], [claims], [help]] = await Promise.all([
+  const [[monthly], [cards], [checkins], [claims], [help]] = await Promise.all([
+    db.select({ n: count() }).from(schoolCheckin).where(eq(schoolCheckin.status, "pending")),
     db.select({ n: count() }).from(reportCard).where(eq(reportCard.status, "pending")),
     db.select({ n: count() }).from(attendanceCheckin).where(eq(attendanceCheckin.status, "pending")),
     db.select({ n: count() }).from(badgeClaim).where(eq(badgeClaim.status, "pending")),
     db.select({ n: count() }).from(helpRequest).where(eq(helpRequest.status, "open")),
   ]);
-  return { cards: cards.n, checkins: checkins.n, claims: claims.n, help: help.n, total: cards.n + checkins.n + claims.n };
+  return {
+    monthly: monthly.n,
+    /** Retired uploads still waiting from before the monthly check-in. */
+    cards: cards.n,
+    checkins: checkins.n,
+    claims: claims.n,
+    help: help.n,
+    total: monthly.n + cards.n + checkins.n + claims.n,
+  };
 }
 
 export async function getCohorts() {

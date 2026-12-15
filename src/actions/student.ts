@@ -6,32 +6,29 @@ import { and, count, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
-  attendanceCheckin,
   badge,
   badgeClaim,
   birthdayWish,
   clockSession,
   form,
   formResponse,
-  grade,
   helpRequest,
   idea,
   ideaVote,
   notification,
   profile,
-  reportCard,
+  schoolCheckin,
+  schoolCheckinFile,
   sessionSignup,
-  term,
   tutorSession,
   user,
-  type CheckinDay,
-  type CheckinDayStatus,
 } from "@/db/schema";
 import { requireStudent, requireUser } from "@/lib/session";
 import { saveFile, deleteStoredFile, UploadError, validateUpload } from "@/lib/storage";
 import { trySendEmail } from "@/lib/email";
 import { appUrl } from "@/lib/env";
-import { addDaysIso, formatMinutes, prettyDate, weekOf, zonedDateTime, zonedTime, zonedToday } from "@/lib/dates";
+import { formatMinutes, zonedDateTime, zonedTime, zonedToday } from "@/lib/dates";
+import { CHECKIN_PHOTO_LIMITS, isMonth, monthLabel, NO_GPA, submittableMonths } from "@/lib/monthly";
 import { checkLocation, getOpenToday, maybeAwardVisitPoints, visitMinutes } from "@/lib/clock";
 import { getSettings } from "@/lib/settings";
 import { isAssigned } from "@/lib/forms";
@@ -136,107 +133,133 @@ export async function updateProfileAction(_: ActionState, fd: FormData): Promise
   return { ok: true, message: "Profile saved." };
 }
 
-/* ───────────────────────── School ───────────────────────── */
+/* ───────────────────────── School: monthly check-in ───────────────────────── */
 
-export async function submitReportCardAction(_: ActionState, fd: FormData): Promise<ActionState> {
+const checkinPrefix = (userId: string) => `u/${userId}/monthly/`;
+
+export type UploadedPhoto = { key: string; contentType: string; name: string };
+export type UploadResult = { ok: true; photo: UploadedPhoto } | { ok: false; error: string };
+
+/**
+ * Stores ONE photo for a monthly check-in. The form uploads each photo on its own so several
+ * screenshots never hit the 4.5 MB request limit; the final submit only sends the keys.
+ */
+export async function uploadCheckinPhotoAction(fd: FormData): Promise<UploadResult> {
   const { user: me } = await requireStudent();
   try {
     const file = validateUpload(fd.get("file") as File | null)!;
-    const current = await db.query.term.findFirst({ where: eq(term.isCurrent, true) });
-    const termId = opt(fd.get("termId")) ?? current?.id ?? null;
-    const passing = str(fd.get("allPassing"));
-    const subjects = fd.getAll("subject").map(String);
-    const marks = fd.getAll("mark").map(String);
-    const failing = new Set(fd.getAll("failing").map(String));
-
-    const saved = await saveFile(file, `u/${me.id}/report-cards`);
-    const [card] = await db
-      .insert(reportCard)
-      .values({
-        userId: me.id,
-        termId,
-        fileKey: saved.key,
-        fileName: file.name,
-        contentType: saved.contentType,
-        gpa: opt(fd.get("gpa")),
-        allPassing: passing === "yes" ? true : passing === "no" ? false : null,
-        note: opt(fd.get("note")),
-      })
-      .returning({ id: reportCard.id });
-
-    const rows = subjects
-      .map((s, i) => ({ subject: s.trim(), mark: (marks[i] ?? "").trim(), idx: String(i) }))
-      .filter((r) => r.subject && r.mark)
-      .map((r) => ({ reportCardId: card.id, subject: r.subject, mark: r.mark, passing: !failing.has(r.idx) }));
-    if (rows.length) await db.insert(grade).values(rows);
+    const saved = await saveFile(file, `u/${me.id}/monthly`);
+    return { ok: true, photo: { key: saved.key, contentType: saved.contentType, name: file.name.slice(0, 120) } };
   } catch (err) {
-    return fail(err);
+    const res = fail(err);
+    return { ok: false, error: res?.error ?? "Upload failed. Try again." };
   }
-  revalidatePath("/school");
-  revalidatePath("/home");
-  return { ok: true, message: "Report card sent for review. 🙌" };
 }
 
-const DAY_STATUSES = ["on_time", "late", "absent", "no_school"] as const;
-
-export async function submitCheckinAction(_: ActionState, fd: FormData): Promise<ActionState> {
+/** Deletes a photo the student removed before submitting (never one attached to a saved check-in). */
+export async function discardCheckinPhotoAction(key: string) {
   const { user: me } = await requireStudent();
+  if (typeof key !== "string" || !key.startsWith(checkinPrefix(me.id))) return;
+  const used = await db.query.schoolCheckinFile.findFirst({ where: eq(schoolCheckinFile.fileKey, key) });
+  if (!used) await deleteStoredFile(key);
+}
+
+const photoSchema = z.object({
+  kind: z.enum(["attendance", "grades", "gpa"]),
+  key: z.string().min(1).max(300),
+  contentType: z.string().max(100).nullable().optional(),
+  name: z.string().max(200).nullable().optional(),
+});
+
+const countField = (v: FormDataEntryValue | null, label: string) => {
+  const raw = str(v);
+  if (!raw) return null;
+  const n = Number(raw);
+  // UploadError messages are shown to the student as-is by fail().
+  if (!Number.isInteger(n) || n < 0 || n > 31) throw new UploadError(`${label} should be a number from 0 to 31.`);
+  return n;
+};
+
+export async function submitMonthlyCheckinAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me, profile: p } = await requireStudent();
+  let monthName = "";
   try {
-    const today = zonedToday().iso;
-    const week = weekOf(str(fd.get("weekOf")) || today);
-    if (week > weekOf(today)) return { error: "You can't check in for a future week." };
-    if (week < addDaysIso(weekOf(today), -21)) return { error: "That week is too far back. Pick one of the last 4 weeks." };
-    if (fd.get("attest") !== "on") return { error: "Confirm that your check-in is true and matches your school record." };
+    if (p.schoolStatus && p.schoolStatus !== "in_school") return { error: "You're marked as GED / out of school, so no school check-in is needed." };
+    const settings = await getSettings();
+    const month = str(fd.get("month"));
+    if (!isMonth(month) || !submittableMonths(zonedToday().iso, settings.monthlyStartMonth).includes(month))
+      return { error: "Pick which month this check-in is for." };
+    monthName = monthLabel(month);
+    if (fd.get("attest") !== "on") return { error: "Confirm that your screenshots are real and match your school record." };
 
-    const days: CheckinDay[] = [];
-    for (let i = 0; i < 5; i++) {
-      const date = addDaysIso(week, i);
-      if (date > today) continue;
-      const v = str(fd.get(`day_${date}`));
-      if (!DAY_STATUSES.includes(v as CheckinDayStatus)) {
-        return { error: `Pick how ${prettyDate(date, "EEEE")} went (on time, late, absent or no school).` };
-      }
-      days.push({ date, status: v as CheckinDayStatus });
+    let photos: z.infer<typeof photoSchema>[];
+    try {
+      photos = z.array(photoSchema).max(20).parse(JSON.parse(str(fd.get("photos")) || "[]"));
+    } catch {
+      return { error: "Your photos didn't come through. Try adding them again." };
     }
-    if (!days.length) return { error: "There are no school days to report for that week yet." };
-    const daysPresent = days.filter((d) => d.status === "on_time" || d.status === "late").length;
-    const daysLate = days.filter((d) => d.status === "late").length;
-    const file = validateUpload(fd.get("proof") as File | null)!;
+    const prefix = checkinPrefix(me.id);
+    if (photos.some((ph) => !ph.key.startsWith(prefix)) || new Set(photos.map((ph) => ph.key)).size !== photos.length)
+      return { error: "Your photos didn't come through. Try adding them again." };
 
-    const existing = await db.query.attendanceCheckin.findFirst({
-      where: and(eq(attendanceCheckin.userId, me.id), eq(attendanceCheckin.weekOf, week)),
-    });
-    if (existing?.status === "approved") return { error: "That week is already approved. ✅" };
-    if (existing?.status === "pending") return { error: "That week is already waiting for review." };
+    const noGpa = fd.get("noGpa") === "on";
+    for (const kind of ["attendance", "grades", "gpa"] as const) {
+      const n = photos.filter((ph) => ph.kind === kind).length;
+      const lim = CHECKIN_PHOTO_LIMITS[kind];
+      const min = kind === "gpa" && noGpa ? 0 : lim.min;
+      if (n < min) return { error: `Add at least ${min} ${lim.label.toLowerCase()} photo${min === 1 ? "" : "s"}.` };
+      if (n > lim.max) return { error: `You can add up to ${lim.max} ${lim.label.toLowerCase()} photos.` };
+    }
 
-    const saved = await saveFile(file, `u/${me.id}/attendance`);
+    const passing = str(fd.get("allPassing"));
     const values = {
-      proofKey: saved.key,
-      contentType: saved.contentType,
-      days,
-      daysPresent,
-      daysLate,
-      verifiedPresent: null,
-      verifiedLate: null,
-      mismatch: false,
-      note: opt(fd.get("note")),
+      gpa: noGpa ? NO_GPA : opt(fd.get("gpa"))?.slice(0, 10) ?? null,
+      allPassing: passing === "yes" ? true : passing === "no" ? false : null,
+      daysAbsent: countField(fd.get("daysAbsent"), "Days absent"),
+      timesLate: countField(fd.get("timesLate"), "Times late"),
+      note: opt(fd.get("note"))?.slice(0, 500) ?? null,
       status: "pending" as const,
       reviewNote: null,
-      reviewedAt: null,
       reviewedBy: null,
+      reviewedAt: null,
+      updatedAt: new Date(),
     };
+
+    const existing = await db.query.schoolCheckin.findFirst({
+      where: and(eq(schoolCheckin.userId, me.id), eq(schoolCheckin.month, month)),
+      with: { files: true },
+    });
+    if (existing?.status === "approved") return { error: `Your ${monthName} check-in is already approved. ✅` };
+
+    let checkinId: string;
     if (existing) {
-      await deleteStoredFile(existing.proofKey);
-      await db.update(attendanceCheckin).set(values).where(eq(attendanceCheckin.id, existing.id));
+      checkinId = existing.id;
+      await db.update(schoolCheckin).set(values).where(eq(schoolCheckin.id, existing.id));
+      await db.delete(schoolCheckinFile).where(eq(schoolCheckinFile.checkinId, existing.id));
     } else {
-      await db.insert(attendanceCheckin).values({ userId: me.id, weekOf: week, ...values });
+      const [row] = await db.insert(schoolCheckin).values({ userId: me.id, month, ...values }).returning({ id: schoolCheckin.id });
+      checkinId = row.id;
     }
+    const position: Record<string, number> = {};
+    await db.insert(schoolCheckinFile).values(
+      photos.map((ph) => ({
+        checkinId,
+        kind: ph.kind,
+        fileKey: ph.key,
+        contentType: ph.contentType ?? null,
+        fileName: ph.name ?? null,
+        position: (position[ph.kind] = (position[ph.kind] ?? -1) + 1),
+      })),
+    );
+    // Photos replaced on a resubmit are gone for good (saves storage).
+    const keep = new Set(photos.map((ph) => ph.key));
+    await Promise.all((existing?.files ?? []).filter((f) => !keep.has(f.fileKey)).map((f) => deleteStoredFile(f.fileKey)));
   } catch (err) {
     return fail(err);
   }
   revalidatePath("/school");
   revalidatePath("/home");
-  return { ok: true, message: "Check-in sent. Staff will verify it with your proof. 🔥" };
+  return { ok: true, message: `${monthName} check-in sent! Staff will review it soon. 🔥` };
 }
 
 /* ───────────────────────── Clock in / out ───────────────────────── */

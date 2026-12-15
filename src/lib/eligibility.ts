@@ -1,8 +1,9 @@
 import "server-only";
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { attendanceCheckin, profile, reportCard, term } from "@/db/schema";
-import { addDaysIso, weekOf, zonedToday } from "@/lib/dates";
+import { profile, schoolCheckin, type SchoolStatus } from "@/db/schema";
+import { zonedToday } from "@/lib/dates";
+import { dueMonth, monthLabel, prettyDue, requiredMonth, shortMonth } from "@/lib/monthly";
 import { getSettings, type ProgramSettings } from "@/lib/settings";
 
 export type EligibilityStatus = "eligible" | "needs_action" | "on_hold";
@@ -11,87 +12,111 @@ export type CheckState = "done" | "pending" | "missing" | "failed";
 export type Check = { key: string; label: string; state: CheckState; hint: string; href: string; adminHref: string; adminHint: string };
 export type Eligibility = { status: EligibilityStatus; checks: Check[]; overridden: boolean; note: string | null };
 
+export const SCHOOL_STATUS_LABEL: Record<SchoolStatus, string> = {
+  in_school: "In school",
+  ged: "GED program",
+  out_of_school: "Out of school",
+};
+
+type CheckinRow = { month: string; status: string; allPassing: boolean | null };
+
 type Inputs = {
   profile:
-    | { counselorEmail: string | null; counselorName: string | null; eligibilityOverride: string | null; eligibilityNote: string | null }
+    | {
+        counselorEmail: string | null;
+        counselorName: string | null;
+        eligibilityOverride: string | null;
+        eligibilityNote: string | null;
+        schoolStatus: SchoolStatus | null;
+      }
     | undefined;
-  latestCard: { status: string; allPassing: boolean | null } | undefined;
-  checkins: { status: string }[];
-  currentTermName: string | null;
+  /** This student's monthly check-ins for (at least) the required and due months. */
+  checkins: CheckinRow[];
+  today: string;
 };
+
+/** The monthly school check-in requirement, judged on the latest month whose due date has passed. */
+function monthlyCheck(i: Inputs, s: ProgramSettings): Check {
+  const byMonth = new Map(i.checkins.map((c) => [c.month, c]));
+  const required = requiredMonth(i.today);
+  const upcoming = dueMonth(i.today);
+  const base = { key: "monthly", label: "Monthly school check-in", href: "/school?add=monthly", adminHref: "#school-records" };
+
+  // Nothing overdue yet (the program's first required month hasn't come due).
+  if (required < s.monthlyStartMonth) {
+    const first = upcoming >= s.monthlyStartMonth ? upcoming : s.monthlyStartMonth;
+    const c = byMonth.get(first);
+    if (c?.status === "pending")
+      return { ...base, state: "pending", hint: `${shortMonth(first)} check-in sent — staff are reviewing it.`, adminHref: "/admin/reviews?tab=monthly", adminHint: `${monthLabel(first)} check-in waiting for review.` };
+    const hint = c?.status === "approved" ? `${shortMonth(first)} check-in approved. Great work!` : `First check-in: ${monthLabel(first)}, due ${prettyDue(first)}.`;
+    return { ...base, state: "done", hint, adminHint: c?.status === "approved" ? `${monthLabel(first)} approved.` : `Not due yet — first check-in (${monthLabel(first)}) is due ${prettyDue(first)}.` };
+  }
+
+  const c = byMonth.get(required);
+  const label = monthLabel(required);
+  const next = upcoming !== required && !byMonth.has(upcoming) ? ` Next: ${shortMonth(upcoming)} check-in due ${prettyDue(upcoming)}.` : "";
+  if (c?.status === "approved" && c.allPassing === false)
+    return {
+      ...base,
+      state: "failed",
+      hint: `Your ${shortMonth(required)} grades show a class not passing. Let's get you tutoring support.`,
+      adminHint: `${label} check-in approved, but not all classes are passing.`,
+    };
+  if (c?.status === "approved")
+    return { ...base, state: "done", hint: `${shortMonth(required)} check-in approved. Great work!${next}`, adminHint: `${label} check-in approved.` };
+  if (c?.status === "pending")
+    return {
+      ...base,
+      state: "pending",
+      hint: `${shortMonth(required)} check-in sent — staff are reviewing it.`,
+      adminHref: "/admin/reviews?tab=monthly",
+      adminHint: `${label} check-in waiting for review — open the review queue.`,
+    };
+  if (c?.status === "rejected")
+    return {
+      ...base,
+      state: "missing",
+      hint: `Your ${shortMonth(required)} check-in needs a fix — check the note from staff.`,
+      adminHint: `${label} check-in sent back — waiting for the student to resubmit.`,
+    };
+  return {
+    ...base,
+    state: "missing",
+    hint: `Upload your ${shortMonth(required)} attendance, grades & GPA (was due ${prettyDue(required)}).`,
+    adminHint: `No ${label} check-in yet (was due ${prettyDue(required)}).`,
+  };
+}
 
 export function evaluate(i: Inputs, s: ProgramSettings): Eligibility {
   const checks: Check[] = [];
+  const schoolStatus = i.profile?.schoolStatus ?? "in_school";
 
-  if (s.requireReportCard) {
-    const c = i.latestCard;
-    const termLabel = i.currentTermName ? ` for ${i.currentTermName}` : "";
-    let state: CheckState = "missing";
-    let hint = `Upload your report card${termLabel}.`;
-    if (c?.status === "pending") {
-      state = "pending";
-      hint = "Submitted — staff are reviewing it.";
-    } else if (c?.status === "rejected") {
-      state = "missing";
-      hint = "Needs a new upload — check the note from staff.";
-    } else if (c?.status === "approved" && c.allPassing === false) {
-      state = "failed";
-      hint = "Not all classes are passing yet. Let's get you tutoring support.";
-    } else if (c?.status === "approved") {
-      state = "done";
-      hint = "Approved. Great work!";
-    }
-    const adminHint =
-      state === "pending"
-        ? "Waiting for staff review — open the review queue."
-        : state === "failed"
-          ? "Approved report card shows a class not passing."
-          : state === "done"
-            ? "Approved for this grading period."
-            : c?.status === "rejected"
-              ? "Sent back — waiting for the student to re-upload."
-              : `No report card uploaded${termLabel}.`;
+  if (schoolStatus !== "in_school") {
+    // GED / out-of-school students have no report card, school attendance or counselor to show.
     checks.push({
-      key: "report",
-      label: "Report card",
-      state,
-      hint,
+      key: "school_exempt",
+      label: "School requirements",
+      state: "done",
+      hint: `Not required — you're marked as ${SCHOOL_STATUS_LABEL[schoolStatus]}.`,
       href: "/school",
-      adminHref: state === "pending" ? "/admin/reviews?tab=cards" : "#school-records",
-      adminHint,
+      adminHref: "#school-status",
+      adminHint: `Not required — marked ${SCHOOL_STATUS_LABEL[schoolStatus]}.`,
     });
-  }
+  } else {
+    if (s.requireMonthlyCheckin) checks.push(monthlyCheck(i, s));
 
-  {
-    const approved = i.checkins.filter((c) => c.status === "approved").length;
-    const pending = i.checkins.filter((c) => c.status === "pending").length;
-    const state: CheckState =
-      approved >= s.minCheckins ? "done" : approved + pending >= s.minCheckins ? "pending" : "missing";
-    checks.push({
-      key: "attendance",
-      label: "School attendance",
-      state,
-      hint:
-        state === "done"
-          ? `${approved} approved check-ins in the last 4 weeks.`
-          : `${approved}/${s.minCheckins} approved weekly check-ins in the last 4 weeks.`,
-      href: "/school#attendance",
-      adminHref: pending ? "/admin/reviews?tab=checkins" : "#attendance",
-      adminHint: `${approved}/${s.minCheckins} verified weekly check-ins in the last 4 weeks${pending ? ` · ${pending} waiting for review` : ""}.`,
-    });
-  }
-
-  if (s.requireCounselor) {
-    const ok = Boolean(i.profile?.counselorEmail && i.profile?.counselorName);
-    checks.push({
-      key: "counselor",
-      label: "Guidance counselor",
-      state: ok ? "done" : "missing",
-      hint: ok ? "Counselor contact on file." : "Add your guidance counselor's name and email.",
-      href: "/me/profile",
-      adminHref: "#counselor",
-      adminHint: ok ? "Counselor contact on file." : "No counselor name/email — you can add it with “Edit info”.",
-    });
+    if (s.requireCounselor) {
+      const ok = Boolean(i.profile?.counselorEmail && i.profile?.counselorName);
+      checks.push({
+        key: "counselor",
+        label: "Guidance counselor",
+        state: ok ? "done" : "missing",
+        hint: ok ? "Counselor contact on file." : "Add your guidance counselor's name and email.",
+        href: "/me/profile",
+        adminHref: "#counselor",
+        adminHint: ok ? "Counselor contact on file." : "No counselor name/email — you can add it with “Edit info”.",
+      });
+    }
   }
 
   const override = i.profile?.eligibilityOverride;
@@ -104,65 +129,37 @@ export function evaluate(i: Inputs, s: ProgramSettings): Eligibility {
   return { status, checks, overridden: false, note: null };
 }
 
-async function loadContext() {
-  const [settings, current] = await Promise.all([
-    getSettings(),
-    db.query.term.findFirst({ where: eq(term.isCurrent, true) }),
-  ]);
-  const since = addDaysIso(weekOf(zonedToday().iso), -21);
-  return { settings, current, since };
+/** Months the eligibility check may look at (required, due and the first month). */
+function monthsToLoad(today: string, s: ProgramSettings) {
+  return [...new Set([requiredMonth(today), dueMonth(today), s.monthlyStartMonth])];
+}
+
+async function loadCheckins(userIds: string[], months: string[]) {
+  return db
+    .select({ userId: schoolCheckin.userId, month: schoolCheckin.month, status: schoolCheckin.status, allPassing: schoolCheckin.allPassing })
+    .from(schoolCheckin)
+    .where(and(inArray(schoolCheckin.userId, userIds), inArray(schoolCheckin.month, months)));
 }
 
 export async function getEligibility(userId: string): Promise<Eligibility> {
-  const { settings, current, since } = await loadContext();
-  const [p, cards, checkins] = await Promise.all([
+  const settings = await getSettings();
+  const today = zonedToday().iso;
+  const [p, checkins] = await Promise.all([
     db.query.profile.findFirst({ where: eq(profile.userId, userId) }),
-    db
-      .select({ status: reportCard.status, allPassing: reportCard.allPassing })
-      .from(reportCard)
-      .where(
-        current
-          ? and(eq(reportCard.userId, userId), eq(reportCard.termId, current.id))
-          : eq(reportCard.userId, userId),
-      )
-      .orderBy(desc(reportCard.createdAt))
-      .limit(1),
-    db
-      .select({ status: attendanceCheckin.status })
-      .from(attendanceCheckin)
-      .where(and(eq(attendanceCheckin.userId, userId), gte(attendanceCheckin.weekOf, since))),
+    loadCheckins([userId], monthsToLoad(today, settings)),
   ]);
-  return evaluate(
-    { profile: p, latestCard: cards[0], checkins, currentTermName: current?.name ?? null },
-    settings,
-  );
+  return evaluate({ profile: p, checkins, today }, settings);
 }
 
 /** Bulk evaluation for admin views. */
 export async function getEligibilityMap(userIds: string[]) {
   const map = new Map<string, Eligibility>();
   if (!userIds.length) return map;
-  const { settings, current, since } = await loadContext();
-  const [profiles, cards, checkins] = await Promise.all([
+  const settings = await getSettings();
+  const today = zonedToday().iso;
+  const [profiles, checkins] = await Promise.all([
     db.select().from(profile).where(inArray(profile.userId, userIds)),
-    db
-      .select({
-        userId: reportCard.userId,
-        status: reportCard.status,
-        allPassing: reportCard.allPassing,
-        createdAt: reportCard.createdAt,
-      })
-      .from(reportCard)
-      .where(
-        current
-          ? and(inArray(reportCard.userId, userIds), eq(reportCard.termId, current.id))
-          : inArray(reportCard.userId, userIds),
-      )
-      .orderBy(desc(reportCard.createdAt)),
-    db
-      .select({ userId: attendanceCheckin.userId, status: attendanceCheckin.status })
-      .from(attendanceCheckin)
-      .where(and(inArray(attendanceCheckin.userId, userIds), gte(attendanceCheckin.weekOf, since))),
+    loadCheckins(userIds, monthsToLoad(today, settings)),
   ]);
   for (const id of userIds) {
     map.set(
@@ -170,9 +167,8 @@ export async function getEligibilityMap(userIds: string[]) {
       evaluate(
         {
           profile: profiles.find((p) => p.userId === id),
-          latestCard: cards.find((c) => c.userId === id),
           checkins: checkins.filter((c) => c.userId === id),
-          currentTermName: current?.name ?? null,
+          today,
         },
         settings,
       ),

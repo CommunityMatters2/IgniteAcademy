@@ -22,6 +22,10 @@ import {
   profile,
   reportCard,
   scholarOfMonth,
+  schoolCheckin,
+  schoolCheckinFile,
+  SCHOOL_STATUSES,
+  type SchoolStatus,
   sessionSignup,
   term,
   tutorSession,
@@ -38,7 +42,8 @@ import { requireAdmin, requireStaff, type Role } from "@/lib/session";
 import { getSettings, saveSettings, type ProgramSettings } from "@/lib/settings";
 import { monthLabel, prettyDate, zonedToday, zonedWallToDate } from "@/lib/dates";
 import { maybeAwardVisitPoints } from "@/lib/clock";
-import { getEligibility } from "@/lib/eligibility";
+import { getEligibility, SCHOOL_STATUS_LABEL } from "@/lib/eligibility";
+import { isMonth } from "@/lib/monthly";
 import {
   adminDigestMessage,
   buildAdminDigest,
@@ -217,7 +222,7 @@ export async function updateStudentInfoAction(_: ActionState, fd: FormData): Pro
  * Program status (separate from pausing the account):
  *  - hold:    mark not eligible, with a reason the student sees. They can still log in.
  *  - release: take off hold and mark eligible, even if a requirement is missing.
- *  - auto:    let the app decide again from report cards, check-ins and counselor info.
+ *  - auto:    let the app decide again from monthly school check-ins and counselor info.
  */
 export async function setEligibilityAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const { user: me } = await requireAdmin();
@@ -242,6 +247,38 @@ export async function setEligibilityAction(_: ActionState, fd: FormData): Promis
   return {
     ok: true,
     message: mode === "hold" ? "Put on hold. Student notified." : mode === "release" ? "Taken off hold. Student notified." : "Back to automatic status.",
+  };
+}
+
+/**
+ * GED / out-of-school students have no report card or school attendance, so they skip every
+ * school requirement (monthly check-in and counselor). Staff set this; students can't.
+ */
+export async function setSchoolStatusAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const userId = str(fd.get("userId"));
+  const status = str(fd.get("schoolStatus")) as SchoolStatus;
+  if (!SCHOOL_STATUSES.includes(status)) return { error: "Pick a school status." };
+  const u = await db.query.user.findFirst({ where: eq(user.id, userId) });
+  if (!u) return { error: "User not found." };
+  const before = await db.query.profile.findFirst({ where: eq(profile.userId, userId) });
+  if ((before?.schoolStatus ?? "in_school") === status) return { ok: true, message: "No change." };
+  await db
+    .insert(profile)
+    .values({ userId, schoolStatus: status })
+    .onConflictDoUpdate({ target: profile.userId, set: { schoolStatus: status, updatedAt: new Date() } });
+  await audit(me.id, "user.school_status", { type: "user", id: userId }, { from: before?.schoolStatus ?? "in_school", to: status });
+  if (status !== "in_school")
+    await notify(userId, "No school uploads needed", `You're marked as ${SCHOOL_STATUS_LABEL[status]}, so you can skip the monthly school check-in.`, "/school");
+  revalidatePath("/admin", "layout");
+  revalidatePath("/school");
+  revalidatePath("/home");
+  return {
+    ok: true,
+    message:
+      status === "in_school"
+        ? `${u.name.split(" ")[0]} is back to “In school” — monthly check-ins are required again.`
+        : `Marked ${SCHOOL_STATUS_LABEL[status]}. School requirements are skipped.`,
   };
 }
 
@@ -300,13 +337,18 @@ export async function removeUserAction(_: ActionState, fd: FormData): Promise<Ac
   if (str(fd.get("confirm")).toUpperCase() !== "DELETE") return { error: "Type DELETE to confirm." };
   const target = await studentEmail(userId);
   // Remove their private uploads too (minors' documents shouldn't linger).
-  const [cards, checks, claims, prof] = await Promise.all([
+  const [monthly, cards, checks, claims, prof] = await Promise.all([
+    db
+      .select({ k: schoolCheckinFile.fileKey })
+      .from(schoolCheckinFile)
+      .innerJoin(schoolCheckin, eq(schoolCheckin.id, schoolCheckinFile.checkinId))
+      .where(eq(schoolCheckin.userId, userId)),
     db.select({ k: reportCard.fileKey }).from(reportCard).where(eq(reportCard.userId, userId)),
     db.select({ k: attendanceCheckin.proofKey }).from(attendanceCheckin).where(eq(attendanceCheckin.userId, userId)),
     db.select({ k: badgeClaim.proofKey }).from(badgeClaim).where(eq(badgeClaim.userId, userId)),
     db.select({ k: profile.avatarKey }).from(profile).where(eq(profile.userId, userId)),
   ]);
-  await Promise.all([...cards, ...checks, ...claims, ...prof].map((r) => deleteStoredFile(r.k)));
+  await Promise.all([...monthly, ...cards, ...checks, ...claims, ...prof].map((r) => deleteStoredFile(r.k)));
   await auth.api.removeUser({ body: { userId }, headers: await headers() });
   await audit(me.id, "user.delete", { type: "user", id: userId }, { email: target?.email });
   redirect("/admin/users");
@@ -348,6 +390,96 @@ async function reviewMeta(fd: FormData) {
   const note = opt(fd.get("note"));
   if (decision === "rejected" && !note) throw new Error("Add a short note so the student knows what to fix.");
   return { decision, note };
+}
+
+const optCount = (v: FormDataEntryValue | null) => {
+  const raw = str(v);
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 && n <= 31 ? n : undefined;
+};
+
+export async function reviewMonthlyCheckinAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  let meta;
+  try {
+    meta = await reviewMeta(fd);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  const id = str(fd.get("id"));
+  const c = await db.query.schoolCheckin.findFirst({ where: eq(schoolCheckin.id, id) });
+  if (!c) return { error: "Not found." };
+  if (c.status !== "pending") return { error: "This check-in was already reviewed (or the student is changing it)." };
+
+  // Staff confirm what the screenshots show; blank keeps what the student reported.
+  const passingField = str(fd.get("allPassing"));
+  const allPassing = passingField === "yes" ? true : passingField === "no" ? false : passingField === "unknown" ? null : c.allPassing;
+  const daysAbsent = optCount(fd.get("daysAbsent"));
+  const timesLate = optCount(fd.get("timesLate"));
+  if (daysAbsent === undefined || timesLate === undefined) return { error: "Absences and tardies must be numbers from 0 to 31." };
+  const gpa = opt(fd.get("gpa"))?.slice(0, 10) ?? c.gpa;
+  if (meta.decision === "approved" && allPassing == null)
+    return { error: "Before approving, choose whether the grades show every class passing." };
+
+  const [updated] = await db
+    .update(schoolCheckin)
+    .set({
+      status: meta.decision,
+      reviewNote: meta.note,
+      reviewedBy: me.id,
+      reviewedAt: new Date(),
+      allPassing,
+      daysAbsent: daysAbsent ?? c.daysAbsent,
+      timesLate: timesLate ?? c.timesLate,
+      gpa,
+    })
+    .where(and(eq(schoolCheckin.id, id), eq(schoolCheckin.status, "pending")))
+    .returning({ id: schoolCheckin.id });
+  if (!updated) return { error: "This check-in was already reviewed (or the student is changing it)." };
+
+  const month = monthLabel(c.month);
+  const target = await studentEmail(c.userId);
+  if (meta.decision === "approved") {
+    const s = await getSettings();
+    await awardPoints(c.userId, s.points.monthlyCheckin, `School check-in: ${month}`, "checkin");
+    if (allPassing) await awardPoints(c.userId, s.points.allPassing, `Passing every class (${month})`, "report_card");
+    await notify(
+      c.userId,
+      allPassing ? `${month} check-in approved ✅` : `${month} check-in reviewed`,
+      meta.note ?? (allPassing ? "Nice work — points added!" : "Staff will reach out about tutoring support."),
+      "/school",
+    );
+  } else {
+    await notify(c.userId, `${month} check-in needs a fix`, meta.note ?? undefined, "/school?add=monthly");
+  }
+  if (target)
+    await trySendEmail({
+      to: target.email,
+      subject: meta.decision === "approved" ? `Your ${month} school check-in was approved ✅` : `Your ${month} school check-in needs a fix`,
+      preview: meta.note ?? "Open IGNITE for details.",
+      heading: meta.decision === "approved" ? `Nice work, ${target.first}!` : `Quick fix needed, ${target.first}`,
+      paragraphs:
+        meta.decision === "approved"
+          ? [
+              `Your ${month} attendance, grades & GPA were approved and points were added to your Scholar of the Month total.`,
+              ...(allPassing === false ? ["Your grades show a class that isn't passing yet. Staff will help you get tutoring support."] : []),
+              ...(meta.note ? [`Staff note: ${meta.note}`] : []),
+            ]
+          : [`Staff note: ${meta.note}`, "Open the School tab, fix the photos staff asked about, and resubmit. Your other photos are saved."],
+      cta: { label: meta.decision === "approved" ? "Open School" : "Fix my check-in", href: `${appUrl()}/school${meta.decision === "approved" ? "" : "?add=monthly"}` },
+    });
+  await audit(me.id, `monthly_checkin.${meta.decision}`, { type: "school_checkin", id }, {
+    month: c.month,
+    note: meta.note,
+    allPassing,
+    corrected:
+      allPassing !== c.allPassing || (daysAbsent ?? c.daysAbsent) !== c.daysAbsent || (timesLate ?? c.timesLate) !== c.timesLate || gpa !== c.gpa
+        ? { allPassing: [c.allPassing, allPassing], daysAbsent: [c.daysAbsent, daysAbsent ?? c.daysAbsent], timesLate: [c.timesLate, timesLate ?? c.timesLate], gpa: [c.gpa, gpa] }
+        : undefined,
+  });
+  revalidatePath("/admin", "layout");
+  return { ok: true, message: meta.decision === "approved" ? `Approved ${month}. Student notified.` : "Sent back to student." };
 }
 
 export async function reviewReportCardAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -962,15 +1094,19 @@ export async function saveSettingsAction(_: ActionState, fd: FormData): Promise<
     return Number.isFinite(v) && v >= 0 ? Math.round(v) : d;
   };
   const cur = await getSettings();
+  const startMonth = str(fd.get("monthlyStartMonth"));
+  if (!isMonth(startMonth)) return { error: "Pick the first month students must check in for." };
   const next: ProgramSettings = {
-    minCheckins: Math.min(4, n("minCheckins", cur.minCheckins)),
-    requireReportCard: fd.get("requireReportCard") === "on",
+    requireMonthlyCheckin: fd.get("requireMonthlyCheckin") === "on",
+    monthlyStartMonth: startMonth,
     requireCounselor: fd.get("requireCounselor") === "on",
     points: {
-      reportCard: n("p_reportCard", cur.points.reportCard),
+      monthlyCheckin: n("p_monthlyCheckin", cur.points.monthlyCheckin),
+      // Retired weekly / report-card point values are kept for history.
+      reportCard: cur.points.reportCard,
       allPassing: n("p_allPassing", cur.points.allPassing),
-      checkin: n("p_checkin", cur.points.checkin),
-      onTimeWeek: n("p_onTimeWeek", cur.points.onTimeWeek),
+      checkin: cur.points.checkin,
+      onTimeWeek: cur.points.onTimeWeek,
       tutoring: n("p_tutoring", cur.points.tutoring),
       ideaShipped: n("p_ideaShipped", cur.points.ideaShipped),
       birthday: n("p_birthday", cur.points.birthday),

@@ -7,19 +7,25 @@ import { cn } from "@/lib/utils";
 const MAX_DIM = 2000;
 const TARGET_BYTES = 1.5 * 1024 * 1024;
 
-/** Downscales big phone photos to keep uploads fast and under the 4 MB limit. */
-export async function compressImage(file: File): Promise<File> {
+/**
+ * Downscales big phone photos to keep uploads fast and under the 4 MB limit.
+ * Pass tighter options to save storage (e.g. school screenshots stay readable at 1800 px).
+ */
+export async function compressImage(
+  file: File,
+  { maxDim = MAX_DIM, targetBytes = TARGET_BYTES, quality = 0.82 }: { maxDim?: number; targetBytes?: number; quality?: number } = {},
+): Promise<File> {
   if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
-  if (file.size < TARGET_BYTES) return file;
+  if (file.size < targetBytes) return file;
   try {
     const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, MAX_DIM / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
     canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.82));
-    if (!blob) return file;
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", quality));
+    if (!blob || blob.size >= file.size) return file;
     return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
   } catch {
     return file; // e.g. HEIC on browsers that can't decode it — upload as-is

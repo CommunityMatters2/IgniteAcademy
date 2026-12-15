@@ -4,13 +4,15 @@ import { db } from "@/db";
 import { setting } from "@/db/schema";
 
 export type ProgramSettings = {
-  /** Approved weekly check-ins needed in the last 4 weeks to stay eligible. */
-  minCheckins: number;
-  /** Require an approved report card for the current term. */
-  requireReportCard: boolean;
+  /** Require an approved monthly school check-in (attendance, grades & GPA), due the first Monday of each month. */
+  requireMonthlyCheckin: boolean;
+  /** "YYYY-MM": the first month students must check in for. Earlier months aren't required or offered. */
+  monthlyStartMonth: string;
   /** Require counselor contact info on the profile. */
   requireCounselor: boolean;
   points: {
+    /** Monthly school check-in approved. */
+    monthlyCheckin: number;
     reportCard: number;
     allPassing: number;
     checkin: number;
@@ -34,10 +36,11 @@ export type ProgramSettings = {
 };
 
 export const DEFAULT_SETTINGS: ProgramSettings = {
-  minCheckins: 3,
-  requireReportCard: true,
+  requireMonthlyCheckin: true,
+  monthlyStartMonth: "2026-11",
   requireCounselor: true,
   points: {
+    monthlyCheckin: 30,
     reportCard: 25,
     allPassing: 25,
     checkin: 10,
@@ -59,9 +62,15 @@ export const DEFAULT_SETTINGS: ProgramSettings = {
 
 export async function getSettings(): Promise<ProgramSettings> {
   const row = await db.query.setting.findFirst({ where: eq(setting.key, "program") });
-  const saved = (row?.value ?? {}) as Partial<ProgramSettings>;
+  // Older saved settings may still carry the retired weekly fields (minCheckins, requireReportCard).
+  const { minCheckins: _m, requireReportCard: legacyReport, ...saved } = (row?.value ?? {}) as Partial<ProgramSettings> & {
+    minCheckins?: number;
+    requireReportCard?: boolean;
+  };
+  void _m;
   return {
     ...DEFAULT_SETTINGS,
+    ...(saved.requireMonthlyCheckin === undefined && legacyReport !== undefined ? { requireMonthlyCheckin: legacyReport } : {}),
     ...saved,
     points: { ...DEFAULT_SETTINGS.points, ...(saved.points ?? {}) },
     clock: { ...DEFAULT_SETTINGS.clock, ...(saved.clock ?? {}) },

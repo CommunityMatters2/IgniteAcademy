@@ -48,7 +48,7 @@ export function ProgressRing({ value, color, size = 84 }: { value: number; color
 const staffCopy = {
   eligible: "Meeting every IGNITE requirement.",
   needs_action: "Missing a requirement. Click an item below to act on it.",
-  on_hold: "Not eligible right now. A report card shows a failing class, or staff put them on hold.",
+  on_hold: "Not eligible right now. A monthly check-in shows a class not passing, or staff put them on hold.",
 };
 
 export function EligibilityCard({ eligibility, staff = false }: { eligibility: Eligibility; staff?: boolean }) {

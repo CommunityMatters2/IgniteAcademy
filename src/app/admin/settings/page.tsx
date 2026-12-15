@@ -17,17 +17,16 @@ import {
   termOpAction,
 } from "@/actions/admin";
 import { getCohorts } from "@/lib/admin-data";
-import { prettyDate } from "@/lib/dates";
+import { monthLabel, prettyDate } from "@/lib/dates";
+import { prettyDue } from "@/lib/monthly";
 import { requireAdmin } from "@/lib/session";
 import { getSettings } from "@/lib/settings";
 
 export const metadata: Metadata = { title: "Settings" };
 
 const POINT_LABELS: [keyof Awaited<ReturnType<typeof getSettings>>["points"], string][] = [
-  ["reportCard", "Report card approved"],
+  ["monthlyCheckin", "Monthly check-in approved"],
   ["allPassing", "Passing every class (bonus)"],
-  ["checkin", "Weekly check-in approved"],
-  ["onTimeWeek", "On time all week (bonus)"],
   ["tutoring", "Attended tutoring"],
   ["ideaShipped", "Idea marked done"],
   ["birthday", "Birthday bonus"],
@@ -48,11 +47,21 @@ export default async function SettingsPage() {
               <p className="font-display text-lg font-semibold">Eligibility rules</p>
               <p className="text-sm text-muted">What students need to stay “Eligible”.</p>
             </div>
-            <Switch name="requireReportCard" defaultChecked={s.requireReportCard} label="Approved report card for the current period" />
-            <Switch name="requireCounselor" defaultChecked={s.requireCounselor} label="Guidance counselor on file" />
-            <Field label="Approved weekly check-ins needed (last 4 weeks)">
-              <Input name="minCheckins" type="number" min={0} max={4} defaultValue={s.minCheckins} />
+            <Switch
+              name="requireMonthlyCheckin"
+              defaultChecked={s.requireMonthlyCheckin}
+              label="Approved monthly school check-in (attendance, grades & GPA)"
+            />
+            <Field
+              label="First month students must check in for"
+              hint={`Due the first Monday of the next month — e.g. ${monthLabel(s.monthlyStartMonth)} is due ${prettyDue(s.monthlyStartMonth)}.`}
+            >
+              <Input name="monthlyStartMonth" type="month" required defaultValue={s.monthlyStartMonth} />
             </Field>
+            <Switch name="requireCounselor" defaultChecked={s.requireCounselor} label="Guidance counselor on file" />
+            <p className="rounded-2xl bg-surface-2 px-3 py-2 text-xs text-muted">
+              Students marked <b>GED program</b> or <b>Out of school</b> (on their student page) skip all school requirements.
+            </p>
             <div className="border-t border-border pt-5">
               <p className="mb-3 flex items-center gap-2 font-display text-lg font-semibold">
                 <Star className="size-4 fill-gold text-gold" /> Points
@@ -101,7 +110,7 @@ export default async function SettingsPage() {
 
           <Card>
             <p className="font-display text-lg font-semibold">Grading periods</p>
-            <p className="mb-4 text-sm text-muted">Students upload a report card for the current period.</p>
+            <p className="mb-4 text-sm text-muted">Shown on older report-card uploads. Grades now come in with the monthly check-in.</p>
             <ul className="mb-4 space-y-2">
               {terms.map((t) => (
                 <li key={t.id} className="flex items-center gap-2 rounded-2xl bg-surface-2 px-4 py-2.5 text-sm">

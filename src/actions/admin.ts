@@ -47,6 +47,10 @@ import { isMonth } from "@/lib/monthly";
 import {
   adminDigestMessage,
   buildAdminDigest,
+  buildMonthlyCheckinEmails,
+  monthlyCheckinMessage,
+  sampleMonthlyCheckin,
+  sendMonthlyCheckinEmails,
   buildStudentReminders,
   SAMPLE_DIGEST,
   SAMPLE_STUDENT_REMINDER,
@@ -1338,4 +1342,33 @@ export async function sendTestReminderAction(_: ActionState, fd: FormData): Prom
   if (!res.accepted.length) return { error: `The test email couldn't be sent: ${res.error ?? "unknown error"}. Check the Resend settings.` };
   await audit(me.id, "reminders.test", undefined, { kind });
   return { ok: true, message: res.dev ? `Logged a test for ${me.email} (no email key set).` : `Test sent to ${me.email}. Check your inbox!` };
+}
+
+/* ───────────────────────── Monthly check-in email (+ IGNITE AI announcement) ───────────────────────── */
+
+/** Sends one example of the monthly check-in email to the signed-in admin only. */
+export async function sendMonthlyCheckinTestAction(): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const list = await buildMonthlyCheckinEmails();
+  const sample = list[0] ?? { email: me.email, firstName: me.name.split(" ")[0], props: sampleMonthlyCheckin(me.name.split(" ")[0]) };
+  const message = monthlyCheckinMessage(sample);
+  const res = await sendTemplateBatch([{ ...message, to: me.email, subject: `[Test] ${message.subject}` }]);
+  if (!res.accepted.length) return { error: `The test email couldn't be sent: ${res.error ?? "unknown error"}. Check the Resend settings.` };
+  await audit(me.id, "monthly_checkin_email.test", undefined, {});
+  return { ok: true, message: res.dev ? `Logged a test for ${me.email} (no email key set).` : `Test sent to ${me.email}. Check your inbox!` };
+}
+
+/** Emails every student whose monthly check-in needs action. */
+export async function sendMonthlyCheckinEmailsAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  if (fd.get("confirm") !== "on") return { error: "Tick the box to confirm you've checked the preview." };
+  const res = await sendMonthlyCheckinEmails({ force: fd.get("force") === "on" });
+  await audit(me.id, "monthly_checkin_email.send", undefined, res);
+  revalidatePath("/admin/reminders");
+  if (res.failed) return { error: `${res.failed} email${res.failed === 1 ? "" : "s"} couldn't be sent${res.sent ? ` (${res.sent} went out)` : ""}: ${res.error ?? "Resend rejected them"}.` };
+  if (!res.sent) return { ok: true, message: res.skippedRecent ? "Everyone on the list got this email in the last 3 days, so nothing was sent." : "Nobody needs this email right now. 🎉" };
+  return {
+    ok: true,
+    message: `${res.dev ? "Logged (no email key set)" : "Sent"} to ${res.sent} student${res.sent === 1 ? "" : "s"}${res.skippedRecent ? ` · ${res.skippedRecent} skipped (emailed in the last 3 days)` : ""}.`,
+  };
 }

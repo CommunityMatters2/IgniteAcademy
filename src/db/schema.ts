@@ -578,7 +578,7 @@ export const setting = pgTable("setting", {
 
 /* ───────────────────────── Reminder emails ───────────────────────── */
 
-export type ReminderKind = "student_nudge" | "admin_digest";
+export type ReminderKind = "student_nudge" | "admin_digest" | "monthly_checkin";
 
 /** One row per reminder email sent, so nobody is emailed the same kind twice in a few days. */
 export const reminderLog = pgTable(

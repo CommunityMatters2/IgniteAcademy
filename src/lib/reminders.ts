@@ -18,10 +18,12 @@ import {
 } from "@/db/schema";
 import { AdminDigest, type DigestItem } from "@/emails/admin-digest";
 import { StudentNudge, type NudgeItem } from "@/emails/student-nudge";
-import { getEligibilityMap } from "@/lib/eligibility";
+import { MonthlyCheckinEmail, type MonthlyCheckinEmailProps, type MonthlyItem } from "@/emails/monthly-checkin";
+import { getEligibilityMap, type Eligibility } from "@/lib/eligibility";
 import { sendTemplateBatch, type TemplateMessage } from "@/lib/email";
 import { appUrl } from "@/lib/env";
-import { addDaysIso, prettyDate, zonedToday } from "@/lib/dates";
+import { addDaysIso, monthLabel, prettyDate, shiftMonth, zonedToday } from "@/lib/dates";
+import { dueDateFor, prettyDue, requiredMonth, shortMonth } from "@/lib/monthly";
 import { getActivationLink } from "@/lib/invites";
 import { getSettings } from "@/lib/settings";
 
@@ -359,3 +361,99 @@ export const SAMPLE_DIGEST = (): DigestItem[] => [
   { key: "monthly", emoji: "📅", label: "Monthly school check-ins to review", count: 6, href: abs("/admin/reviews?tab=monthly") },
   { key: "clock", emoji: "⏰", label: "Missed clock-outs to fix", count: 3, href: abs("/admin/clock") },
 ];
+
+/* ───────────────────────── Monthly school check-in announcement ───────────────────────── */
+
+export type MonthlyCheckinRecipient = { userId: string; email: string; firstName: string; props: Omit<MonthlyCheckinEmailProps, "appUrl"> };
+
+const ITEM_EMOJI: Record<string, string> = { attendance: "📅", report: "📚", gpa: "🏅", counselor: "🧑‍🏫" };
+
+function monthlyProps(firstName: string, elig: Eligibility): Omit<MonthlyCheckinEmailProps, "appUrl"> | null {
+  const p = elig.period;
+  if (!p) return null;
+  const items: MonthlyItem[] = elig.checks
+    .filter((c) => c.group === "monthly" || (c.key === "counselor" && c.state !== "done"))
+    .map((c) => ({ key: c.key, emoji: ITEM_EMOJI[c.key] ?? "•", label: c.label, hint: c.hint, state: c.state, href: abs(c.href) }));
+  return {
+    firstName,
+    monthName: shortMonth(p.month),
+    periodLabel: p.label,
+    due: p.due,
+    overdue: p.overdue,
+    items,
+    calendar: [0, 1, 2, 3].map((i) => {
+      const m = shiftMonth(p.month, i);
+      return { month: shortMonth(m).slice(0, 3), due: prettyDate(dueDateFor(m), "MMM d") };
+    }),
+  };
+}
+
+/**
+ * Students who need to act on their monthly school check-in: active, activated (they can sign in),
+ * in school (GED / out-of-school students are exempt) and with an attendance, report card or GPA
+ * item still to do. Students whose check-in is approved or in review are left out.
+ */
+export async function buildMonthlyCheckinEmails(): Promise<MonthlyCheckinRecipient[]> {
+  const students = await db
+    .select({ id: user.id, name: user.name, email: user.email, preferredName: profile.preferredName })
+    .from(user)
+    .innerJoin(profile, eq(profile.userId, user.id))
+    .where(and(eq(user.role, "student"), or(isNull(user.banned), eq(user.banned, false)), eq(profile.schoolStatus, "in_school")));
+  if (!students.length) return [];
+  const ids = students.map((s) => s.id);
+  const [activated, eligibility] = await Promise.all([activatedUserIds(ids), getEligibilityMap(ids)]);
+  const out: MonthlyCheckinRecipient[] = [];
+  for (const s of students) {
+    const e = eligibility.get(s.id);
+    if (!activated.has(s.id) || !e) continue;
+    if (!e.checks.some((c) => c.group === "monthly" && (c.state === "missing" || c.state === "failed"))) continue;
+    const firstName = first(s.name, s.preferredName);
+    const props = monthlyProps(firstName, e);
+    if (props) out.push({ userId: s.id, email: s.email, firstName, props });
+  }
+  return out;
+}
+
+export function monthlyCheckinMessage(r: { email: string; firstName: string; props: Omit<MonthlyCheckinEmailProps, "appUrl"> }): TemplateMessage {
+  return {
+    to: r.email,
+    subject: r.props.overdue
+      ? `${r.firstName}, your ${r.props.monthName} school check-in is due 📅 (+ meet IGNITE AI ✨)`
+      : `${r.firstName}, school check-ins are now monthly 📅 (+ meet IGNITE AI ✨)`,
+    element: MonthlyCheckinEmail({ appUrl: appUrl(), ...r.props }),
+  };
+}
+
+/** Example for previews and tests when nobody currently needs the email. */
+export function sampleMonthlyCheckin(firstName = "Jordan"): Omit<MonthlyCheckinEmailProps, "appUrl"> {
+  const today = zonedToday().iso;
+  const month = requiredMonth(today);
+  const name = shortMonth(month);
+  return {
+    firstName,
+    monthName: name,
+    periodLabel: `${monthLabel(month)} check-in`,
+    due: `Was due ${prettyDue(month)}`,
+    overdue: true,
+    items: [
+      { key: "attendance", emoji: "📅", label: "Attendance & tardies", hint: `Upload your ${name} attendance & tardies screenshot.`, state: "missing", href: abs("/school?add=monthly&step=attendance") },
+      { key: "report", emoji: "📚", label: "Report card / grades", hint: `Upload your ${name} grades for every class.`, state: "missing", href: abs("/school?add=monthly&step=grades") },
+      { key: "gpa", emoji: "🏅", label: "GPA", hint: `Upload your ${name} GPA screenshot.`, state: "missing", href: abs("/school?add=monthly&step=gpa") },
+    ],
+    calendar: [0, 1, 2, 3].map((i) => {
+      const m = shiftMonth(month, i);
+      return { month: shortMonth(m).slice(0, 3), due: prettyDate(dueDateFor(m), "MMM d") };
+    }),
+  };
+}
+
+/** Sends the monthly check-in email to everyone who needs it, skipping anyone who got it in the last 3 days. */
+export async function sendMonthlyCheckinEmails({ force = false } = {}) {
+  const [list, recent] = await Promise.all([buildMonthlyCheckinEmails(), force ? new Set<string>() : recentlyReminded("monthly_checkin")]);
+  const toSend = list.filter((r) => !recent.has(r.userId));
+  const res = await sendTemplateBatch(toSend.map(monthlyCheckinMessage));
+  const accepted = new Set(res.accepted);
+  const logs = toSend.filter((r) => accepted.has(r.email)).map((r) => ({ userId: r.userId, kind: "monthly_checkin" as const, items: ["monthly"] }));
+  if (logs.length && !res.dev) await db.insert(reminderLog).values(logs);
+  return { sent: logs.length || (res.dev ? res.accepted.length : 0), skippedRecent: list.length - toSend.length, failed: res.failed.length, error: res.error, dev: res.dev };
+}

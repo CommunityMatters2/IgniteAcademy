@@ -107,19 +107,33 @@ export async function buildStudentReminders({ withLinks = true } = {}): Promise<
     if (s.p?.onboardedAt) done++;
     else todos.push({ key: "welcome", emoji: "👋", title: "Finish your welcome setup", detail: "Your school, grade and birthday.", href: abs("/welcome") });
 
-    for (const c of eligibility.get(s.id)?.checks ?? []) {
+    const elig = eligibility.get(s.id);
+    // The three monthly items (attendance, report card, GPA) are one upload, so they become one to-do.
+    let monthlyTodo = false;
+    for (const c of elig?.checks ?? []) {
       total++;
       // "pending" means staff are reviewing it: nothing for the student to do.
       if (c.state === "done" || c.state === "pending") {
         done++;
         continue;
       }
-      if (c.key === "monthly") {
-        todos.push(
-          c.state === "failed"
-            ? { key: "monthly", emoji: "📚", title: "Let's get your grades up", detail: "Book a tutoring session in the Help Center.", href: abs("/help") }
-            : { key: "monthly", emoji: "📅", title: "Send your monthly school check-in", detail: c.hint, href: abs(c.href) },
-        );
+      if (c.group === "monthly") {
+        if (c.state === "failed")
+          todos.push({ key: "grades", emoji: "📚", title: "Let's get your grades up", detail: "Book a tutoring session in the Help Center.", href: abs("/help") });
+        else if (!monthlyTodo) {
+          monthlyTodo = true;
+          const p = elig?.period;
+          const month = p ? p.label.replace(/ check-in$/, "").split(" ")[0] : "your";
+          todos.push({
+            key: "monthly",
+            emoji: "📅",
+            title: "Send your monthly school check-in",
+            detail: c.hint.startsWith("Staff")
+              ? c.hint
+              : `Upload your ${month} attendance, report card & GPA${p ? ` (${p.due[0].toLowerCase()}${p.due.slice(1)})` : ""}.`,
+            href: abs("/school?add=monthly"),
+          });
+        }
       } else if (c.key === "counselor") {
         todos.push({ key: "counselor", emoji: "🧑‍🏫", title: "Add your guidance counselor", detail: "Their name and email.", href: abs(c.href) });
       }

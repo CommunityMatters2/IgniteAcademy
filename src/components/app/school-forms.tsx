@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CalendarCheck, GraduationCap, Info, Medal } from "lucide-react";
 import { ActionForm } from "@/components/ui/action-form";
 import { Field, Input, Select, SubmitButton, Textarea } from "@/components/ui/form";
@@ -44,9 +44,31 @@ function photosFrom(existing: MonthOption["existing"]): Photos {
   return out;
 }
 
-function Step({ n, icon, title, children }: { n: number; icon: React.ReactNode; title: string; children: React.ReactNode }) {
+export type CheckinStep = "attendance" | "grades" | "gpa";
+
+function Step({
+  id,
+  n,
+  icon,
+  title,
+  focused,
+  children,
+}: {
+  id: CheckinStep;
+  n: number;
+  icon: React.ReactNode;
+  title: string;
+  focused?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <section className="rounded-3xl border border-border bg-surface p-4">
+    <section
+      id={`step-${id}`}
+      className={cn(
+        "scroll-mt-4 rounded-3xl border bg-surface p-4 transition-shadow",
+        focused ? "border-brand ring-4 ring-brand-soft" : "border-border",
+      )}
+    >
       <div className="mb-3 flex items-center gap-2.5">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-brand-fg">{n}</span>
         <span className="text-brand">{icon}</span>
@@ -57,7 +79,16 @@ function Step({ n, icon, title, children }: { n: number; icon: React.ReactNode; 
   );
 }
 
-export function MonthlyCheckinForm({ months, defaultMonth }: { months: MonthOption[]; defaultMonth?: string }) {
+export function MonthlyCheckinForm({
+  months,
+  defaultMonth,
+  focusStep,
+}: {
+  months: MonthOption[];
+  defaultMonth?: string;
+  /** Opened from "Upload report card", "Upload GPA", …: scroll to that step and highlight it. */
+  focusStep?: CheckinStep;
+}) {
   const initial = months.find((m) => m.value === defaultMonth && !m.disabled) ?? months.find((m) => !m.disabled) ?? months[0];
   const [month, setMonth] = useState(initial?.value ?? "");
   const current = months.find((m) => m.value === month);
@@ -67,6 +98,13 @@ export function MonthlyCheckinForm({ months, defaultMonth }: { months: MonthOpti
   );
   const [noGpa, setNoGpa] = useState(initial?.existing?.gpa === NO_GPA);
   const queue = useRef(Promise.resolve());
+
+  useEffect(() => {
+    if (!focusStep) return;
+    // Wait for the sheet's open animation before scrolling.
+    const t = setTimeout(() => document.getElementById(`step-${focusStep}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 350);
+    return () => clearTimeout(t);
+  }, [focusStep]);
 
   function switchMonth(value: string) {
     // Drop photos uploaded for the month we're leaving (unless they belong to a saved check-in).
@@ -148,7 +186,7 @@ export function MonthlyCheckinForm({ months, defaultMonth }: { months: MonthOpti
         </Select>
       </Field>
 
-      <Step n={1} icon={<CalendarCheck className="size-4" />} title="Attendance & tardies">
+      <Step id="attendance" focused={focusStep === "attendance"} n={1} icon={<CalendarCheck className="size-4" />} title="Attendance & tardies">
         <p className="text-sm text-muted">
           In <b>Infinite Campus</b>, open <b>Attendance</b> and screenshot the whole month — absences <i>and</i> tardies. Add more
           than one if it doesn&apos;t fit.
@@ -170,9 +208,9 @@ export function MonthlyCheckinForm({ months, defaultMonth }: { months: MonthOpti
         </div>
       </Step>
 
-      <Step n={2} icon={<GraduationCap className="size-4" />} title="Grades / report card">
+      <Step id="grades" focused={focusStep === "grades"} n={2} icon={<GraduationCap className="size-4" />} title="Report card / grades">
         <p className="text-sm text-muted">
-          Screenshot your grades for <b>every class</b>. Most screens don&apos;t fit everything — add up to{" "}
+          Upload your report card, or screenshot your grades for <b>every class</b>. Most screens don&apos;t fit everything — add up to{" "}
           {CHECKIN_PHOTO_LIMITS.grades.max} photos so no class is left out.
         </p>
         <MultiPhotoPicker
@@ -210,7 +248,7 @@ export function MonthlyCheckinForm({ months, defaultMonth }: { months: MonthOpti
         </fieldset>
       </Step>
 
-      <Step n={3} icon={<Medal className="size-4" />} title="GPA">
+      <Step id="gpa" focused={focusStep === "gpa"} n={3} icon={<Medal className="size-4" />} title="GPA">
         {!noGpa && (
           <>
             <p className="text-sm text-muted">Screenshot where your school portal shows your GPA.</p>

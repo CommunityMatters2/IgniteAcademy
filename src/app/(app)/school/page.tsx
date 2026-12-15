@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { desc, eq } from "drizzle-orm";
 import { CalendarCheck, CheckCircle2, ChevronDown, Clock, FileText, GraduationCap, History, Mail, ShieldCheck, Sparkles } from "lucide-react";
-import { MonthlyCheckinForm, type MonthOption } from "@/components/app/school-forms";
+import { MonthlyCheckinForm, type CheckinStep, type MonthOption } from "@/components/app/school-forms";
 import { Button } from "@/components/ui/button";
 import { Card, EmptyState, PageHeader, Pill, SectionTitle, reviewLabel, reviewTone } from "@/components/ui/primitives";
 import { Sheet } from "@/components/ui/sheet";
@@ -78,8 +78,9 @@ export default async function SchoolPage({ searchParams }: PageProps<"/school">)
   const verification = verifications[0];
   const hasLegacy = cards.length > 0 || weekly.length > 0;
 
+  const step = (["attendance", "grades", "gpa"] as const).find((x) => x === sp.step) as CheckinStep | undefined;
   const form = (
-    <MonthlyCheckinForm months={months} defaultMonth={focusRow?.status === "approved" ? undefined : focus} />
+    <MonthlyCheckinForm months={months} defaultMonth={focusRow?.status === "approved" ? undefined : focus} focusStep={step} />
   );
 
   return (
@@ -154,7 +155,7 @@ export default async function SchoolPage({ searchParams }: PageProps<"/school">)
             </ul>
             {canSubmit && focusRow?.status !== "approved" && (
               <Sheet
-                key={`monthly-${sp.add}`}
+                key={`monthly-${sp.add}-${sp.step}`}
                 defaultOpen={openForm}
                 title="Monthly school check-in"
                 description="Three quick steps. Screenshots from Infinite Campus work best."

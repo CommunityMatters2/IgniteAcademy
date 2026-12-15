@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Check, ChevronRight, Clock, X, CircleDashed } from "lucide-react";
+import { CalendarCheck, Check, ChevronRight, Clock, X, CircleDashed, RotateCcw } from "lucide-react";
 import type { Eligibility } from "@/lib/eligibility";
 import { cn } from "@/lib/utils";
 
@@ -55,6 +55,26 @@ export function EligibilityCard({ eligibility, staff = false }: { eligibility: E
   const meta = statusCopy[eligibility.status];
   const done = eligibility.checks.filter((c) => c.state === "done").length;
   const total = eligibility.checks.length || 1;
+  const period = eligibility.period;
+  const monthly = eligibility.checks.filter((c) => c.group === "monthly");
+  const others = eligibility.checks.filter((c) => c.group !== "monthly");
+  const row = (c: Eligibility["checks"][number]) => (
+    <li key={c.key}>
+      <Link
+        href={staff ? c.adminHref : c.href}
+        className="flex items-center gap-3 rounded-2xl px-2 py-2.5 transition-colors hover:bg-surface-2"
+      >
+        <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full", stateClass[c.state])}>
+          {stateIcon[c.state]}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold">{c.label}</span>
+          <span className={cn("block text-xs text-muted", !staff && "truncate")}>{staff ? c.adminHint : c.hint}</span>
+        </span>
+        <ChevronRight className="size-4 text-muted" />
+      </Link>
+    </li>
+  );
   return (
     <section
       className={cn(
@@ -83,25 +103,20 @@ export function EligibilityCard({ eligibility, staff = false }: { eligibility: E
           </p>
         </div>
       </div>
-      <ul className="mt-5 space-y-1">
-        {eligibility.checks.map((c) => (
-          <li key={c.key}>
-            <Link
-              href={staff ? c.adminHref : c.href}
-              className="flex items-center gap-3 rounded-2xl px-2 py-2.5 transition-colors hover:bg-surface-2"
-            >
-              <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full", stateClass[c.state])}>
-                {stateIcon[c.state]}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[15px] font-semibold">{c.label}</span>
-                <span className={cn("block text-xs text-muted", !staff && "truncate")}>{staff ? c.adminHint : c.hint}</span>
-              </span>
-              <ChevronRight className="size-4 text-muted" />
-            </Link>
-          </li>
-        ))}
-      </ul>
+      {monthly.length > 0 && period && (
+        <div className={cn("mt-5 rounded-2xl border p-1.5", period.overdue ? "border-gold/50 bg-gold-soft/40" : "border-border bg-surface-2/40")}>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 pt-1.5 pb-1">
+            <CalendarCheck className="size-4 text-brand" />
+            <span className="text-sm font-bold">{period.label}</span>
+            <span className={cn("text-xs", period.overdue ? "font-semibold text-gold" : "text-muted")}>· {period.due}</span>
+            <span className="ml-auto flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-[10px] font-semibold tracking-wide text-muted uppercase">
+              <RotateCcw className="size-3" /> Resets monthly
+            </span>
+          </div>
+          <ul className="space-y-0.5">{monthly.map(row)}</ul>
+        </div>
+      )}
+      {others.length > 0 && <ul className={cn("space-y-1", monthly.length ? "mt-2" : "mt-5")}>{others.map(row)}</ul>}
     </section>
   );
 }

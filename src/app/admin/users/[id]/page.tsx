@@ -2,8 +2,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { desc, eq } from "drizzle-orm";
-import { ArrowLeft, BellRing, Eye, FileText, KeyRound, Mail, Pause, Pencil, Play, ShieldCheck, ShieldOff, Trash2, Undo2 } from "lucide-react";
+import { ArrowLeft, BellRing, ChevronDown, Eye, FileText, KeyRound, Mail, Pause, Pencil, Play, ShieldCheck, ShieldOff, Trash2, Undo2 } from "lucide-react";
 import { AdminForm } from "@/components/admin/admin-forms";
+import { PhotoGallery } from "@/components/admin/photo-gallery";
 import { StudentClockSummary } from "@/components/admin/student-clock";
 import { EligibilityCard } from "@/components/app/eligibility-card";
 import { Avatar } from "@/components/ui/avatar";
@@ -19,6 +20,8 @@ import {
   pointEvent,
   profile,
   reportCard,
+  schoolCheckin,
+  SCHOOL_STATUSES,
   user,
   userBadge,
 } from "@/db/schema";
@@ -31,6 +34,7 @@ import {
   removeUserAction,
   resendInviteAction,
   setEligibilityAction,
+  setSchoolStatusAction,
   updateStudentInfoAction,
   sendCounselorVerificationAction,
   sendResetAction,
@@ -38,13 +42,17 @@ import {
   updateUserAction,
 } from "@/actions/admin";
 import { getCohorts } from "@/lib/admin-data";
-import { ageOn, currentMonth, prettyDate, zonedToday } from "@/lib/dates";
-import { getEligibility } from "@/lib/eligibility";
+import { ageOn, currentMonth, monthLabel, prettyDate, zonedToday } from "@/lib/dates";
+import { getEligibility, SCHOOL_STATUS_LABEL } from "@/lib/eligibility";
+import { NO_GPA } from "@/lib/monthly";
 import { getUserMonthPoints, getUserTotalPoints } from "@/lib/leaderboard";
 import { requireAdmin } from "@/lib/session";
 import { fileUrl } from "@/lib/storage";
 
 export const metadata: Metadata = { title: "Student" };
+
+const KIND_ORDER = { attendance: 0, grades: 1, gpa: 2 } as const;
+const KIND_TITLE = { attendance: "Attendance", grades: "Grades", gpa: "GPA" } as const;
 
 function Info({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -60,7 +68,7 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
   const { id } = await params;
   const u = await db.query.user.findFirst({ where: eq(user.id, id) });
   if (!u) notFound();
-  const [p, cohorts, elig, monthPts, totalPts, cards, checkins, badges, allBadges, verifications, points] = await Promise.all([
+  const [p, cohorts, elig, monthPts, totalPts, cards, checkins, badges, allBadges, verifications, points, monthly] = await Promise.all([
     db.query.profile.findFirst({ where: eq(profile.userId, id) }),
     getCohorts(),
     getEligibility(id),
@@ -77,7 +85,14 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
     db.select().from(badge).where(eq(badge.active, true)),
     db.select().from(counselorVerification).where(eq(counselorVerification.userId, id)).orderBy(desc(counselorVerification.createdAt)).limit(5),
     db.select().from(pointEvent).where(eq(pointEvent.userId, id)).orderBy(desc(pointEvent.createdAt)).limit(8),
+    db.query.schoolCheckin.findMany({
+      where: eq(schoolCheckin.userId, id),
+      orderBy: desc(schoolCheckin.month),
+      with: { files: true },
+      limit: 12,
+    }),
   ]);
+  const schoolStatus = p?.schoolStatus ?? "in_school";
   const isStudent = (u.role ?? "student") === "student";
   const today = zonedToday().iso;
 
@@ -99,6 +114,7 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
             <Pill tone="blue">{u.role}</Pill>
             {u.banned && <Pill tone="red">Paused{u.banReason ? `: ${u.banReason}` : ""}</Pill>}
             {!p?.onboardedAt && isStudent && <Pill>Not activated</Pill>}
+            {isStudent && schoolStatus !== "in_school" && <Pill tone="blue">{SCHOOL_STATUS_LABEL[schoolStatus]}</Pill>}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -228,13 +244,14 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
                   <summary className="cursor-pointer font-semibold text-fg">How statuses work</summary>
                   <ul className="mt-2 list-disc space-y-1 pl-5">
                     <li>
-                      <b>Eligible / Needs action / On hold</b> are set automatically from report cards, verified weekly check-ins and
-                      counselor info. A student goes <b>on hold</b> automatically when an approved report card shows a class not
-                      passing, or when staff put them on hold.
+                      <b>Eligible / Needs action / On hold</b> are set automatically from the monthly school check-in (due the
+                      first Monday of each month) and counselor info. A student goes <b>on hold</b> automatically when an approved
+                      check-in shows a class not passing, or when staff put them on hold. Students marked <b>GED program</b> or{" "}
+                      <b>Out of school</b> skip all school requirements.
                     </li>
                     <li>
                       <b>Take off hold</b> marks them eligible right away. <b>Back to automatic</b> lets the app decide again (for
-                      example, after they upload a passing report card).
+                      example, after their next check-in shows every class passing).
                     </li>
                     <li>
                       <b>Pause</b> (top of the page) is different: it locks the account so they can&apos;t log in at all. Use it
@@ -244,6 +261,36 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
                 </details>
               </Card>
             </div>
+          )}
+
+          {isStudent && (
+            <Card id="school-status" className="scroll-mt-20">
+              <Eyebrow className="mb-1">School status</Eyebrow>
+              <p className="mb-3 text-sm text-muted">
+                Students in a GED program or out of school don&apos;t have report cards or school attendance, so they skip the monthly
+                check-in and counselor requirement.
+              </p>
+              <AdminForm action={setSchoolStatusAction} className="space-y-3">
+                <input type="hidden" name="userId" value={u.id} />
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {SCHOOL_STATUSES.map((st) => (
+                    <label
+                      key={st}
+                      className="flex cursor-pointer items-start gap-2 rounded-2xl border border-border bg-surface-2 px-3 py-2.5 text-sm transition-colors has-[:checked]:border-brand has-[:checked]:bg-brand-soft"
+                    >
+                      <input type="radio" name="schoolStatus" value={st} defaultChecked={schoolStatus === st} className="mt-0.5 accent-[var(--brand)]" />
+                      <span>
+                        <span className="block font-semibold">{SCHOOL_STATUS_LABEL[st]}</span>
+                        <span className="block text-xs text-muted">{st === "in_school" ? "Monthly check-in required" : "Skips school uploads"}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <SubmitButton size="sm" variant="secondary" pendingText="Saving…">
+                  Save school status
+                </SubmitButton>
+              </AdminForm>
+            </Card>
           )}
 
           <Card id="profile" className="scroll-mt-20">
@@ -383,44 +430,86 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
           {isStudent && (
             <div>
               <SectionTitle className="mt-0 scroll-mt-20" id="school-records">
-                Report cards
+                Monthly school check-ins
               </SectionTitle>
-              {cards.length ? (
-                <Card className="divide-y divide-border p-0">
-                  {cards.map((c) => (
-                    <a key={c.id} href={fileUrl(c.fileKey)!} target="_blank" rel="noreferrer" className="flex items-center gap-3 px-5 py-3 text-sm hover:bg-surface-2">
-                      <FileText className="size-4 text-muted" />
-                      <span className="flex-1">
-                        {prettyDate(c.createdAt, "MMM d, yyyy")}
-                        {c.gpa && ` · GPA ${c.gpa}`}
-                        {c.allPassing === false && " · not all passing"}
-                      </span>
-                      <Pill tone={reviewTone(c.status)}>{reviewLabel(c.status)}</Pill>
-                    </a>
-                  ))}
-                </Card>
+              {schoolStatus !== "in_school" && (
+                <p className="mb-3 text-sm text-muted">Not required — marked {SCHOOL_STATUS_LABEL[schoolStatus]}.</p>
+              )}
+              {monthly.length ? (
+                <div className="space-y-2">
+                  {monthly.map((c) => {
+                    const files = [...c.files].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.position - b.position);
+                    return (
+                      <details key={c.id} className="group rounded-2xl border border-border bg-surface">
+                        <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 text-sm">
+                          <span className="flex-1">
+                            <span className="font-semibold">{monthLabel(c.month)}</span>
+                            <span className="text-muted">
+                              {c.gpa && c.gpa !== NO_GPA ? ` · GPA ${c.gpa}` : ""}
+                              {c.daysAbsent != null ? ` · ${c.daysAbsent} absent` : ""}
+                              {c.timesLate != null ? ` · ${c.timesLate} late` : ""}
+                              {c.allPassing === false ? " · not all passing" : c.allPassing ? " · all passing" : ""}
+                              {` · ${files.length} photo${files.length === 1 ? "" : "s"}`}
+                            </span>
+                          </span>
+                          <Pill tone={c.allPassing === false && c.status === "approved" ? "red" : reviewTone(c.status)}>{reviewLabel(c.status)}</Pill>
+                          <ChevronDown className="size-4 text-muted transition-transform group-open:rotate-180" />
+                        </summary>
+                        <div className="space-y-3 border-t border-border px-4 py-3">
+                          <PhotoGallery
+                            photos={files.map((f) => ({
+                              url: fileUrl(f.fileKey)!,
+                              contentType: f.contentType,
+                              label: `${KIND_TITLE[f.kind]} ${f.position + 1}`,
+                            }))}
+                          />
+                          {c.note && <p className="text-sm text-muted">Student: “{c.note}”</p>}
+                          {c.reviewNote && <p className="text-sm text-muted">Staff: “{c.reviewNote}”</p>}
+                          {c.status === "pending" && (
+                            <Link href="/admin/reviews?tab=monthly" className="inline-block text-sm font-semibold text-brand">
+                              Review in the queue →
+                            </Link>
+                          )}
+                        </div>
+                      </details>
+                    );
+                  })}
+                </div>
               ) : (
                 <p className="text-sm text-muted">None yet.</p>
               )}
 
-              <SectionTitle id="attendance" className="scroll-mt-20">
-                Attendance check-ins
-              </SectionTitle>
-              {checkins.length ? (
-                <div className="flex flex-wrap gap-2">
-                  {checkins.map((c) => (
-                    <a key={c.id} href={fileUrl(c.proofKey) ?? "#"} target="_blank" rel="noreferrer">
-                      <Pill tone={c.mismatch ? "red" : reviewTone(c.status)}>
-                        {prettyDate(c.weekOf, "M/d")} ·{" "}
-                        {c.verifiedPresent != null
-                          ? `${c.verifiedPresent}d verified${c.verifiedLate ? ` · ${c.verifiedLate} late` : ""}${c.mismatch ? ` (claimed ${c.daysPresent}d/${c.daysLate} late)` : ""}`
-                          : `${c.daysPresent}d${c.daysLate ? ` · ${c.daysLate} late` : ""} · ${reviewLabel(c.status)}`}
-                      </Pill>
-                    </a>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-muted">None yet.</p>
+              {(cards.length > 0 || checkins.length > 0) && (
+                <details className="mt-4 rounded-2xl border border-border bg-surface">
+                  <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Earlier records (report cards & weekly check-ins)</summary>
+                  <div className="space-y-3 border-t border-border px-4 py-3">
+                    {cards.map((c) => (
+                      <a key={c.id} href={fileUrl(c.fileKey)!} target="_blank" rel="noreferrer" className="flex items-center gap-3 text-sm hover:underline">
+                        <FileText className="size-4 text-muted" />
+                        <span className="flex-1">
+                          Report card · {prettyDate(c.createdAt, "MMM d, yyyy")}
+                          {c.gpa && ` · GPA ${c.gpa}`}
+                          {c.allPassing === false && " · not all passing"}
+                        </span>
+                        <Pill tone={reviewTone(c.status)}>{reviewLabel(c.status)}</Pill>
+                      </a>
+                    ))}
+                    {checkins.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {checkins.map((c) => (
+                          <a key={c.id} href={fileUrl(c.proofKey) ?? "#"} target="_blank" rel="noreferrer">
+                            <Pill tone={c.mismatch ? "red" : reviewTone(c.status)}>
+                              {prettyDate(c.weekOf, "M/d")} ·{" "}
+                              {c.verifiedPresent != null
+                                ? `${c.verifiedPresent}d verified${c.verifiedLate ? ` · ${c.verifiedLate} late` : ""}`
+                                : `${c.daysPresent}d${c.daysLate ? ` · ${c.daysLate} late` : ""} · ${reviewLabel(c.status)}`}
+                            </Pill>
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </details>
               )}
 
               <SectionTitle>Clock-ins</SectionTitle>

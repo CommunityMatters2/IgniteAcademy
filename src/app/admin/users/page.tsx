@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, EmptyState, PageHeader, Pill } from "@/components/ui/primitives";
 import { Sheet } from "@/components/ui/sheet";
 import { getCohorts, getStudents } from "@/lib/admin-data";
-import { STATUS_META, getEligibilityMap } from "@/lib/eligibility";
+import { SCHOOL_STATUS_LABEL, STATUS_META, getEligibilityMap } from "@/lib/eligibility";
 import { requireAdmin } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +19,7 @@ const FILTERS = [
   { key: "eligible", label: "Eligible" },
   { key: "needs_action", label: "Needs action" },
   { key: "on_hold", label: "On hold" },
+  { key: "ged", label: "GED / out of school" },
   { key: "pending", label: "Not activated" },
   { key: "paused", label: "Paused" },
   { key: "staff", label: "Staff" },
@@ -26,11 +27,12 @@ const FILTERS = [
 
 const FILTER_HELP: Record<string, string> = {
   active: "Every student whose account isn't paused, including those who haven't activated yet.",
-  eligible: "Meeting every requirement: approved report card, enough verified weekly check-ins, and counselor info.",
+  eligible: "Meeting every requirement: an approved monthly school check-in (attendance, grades & GPA) and counselor info.",
+  ged: "Students marked GED program or Out of school skip every school requirement. Change it on the student's page under “School status”.",
   needs_action:
     "Missing at least one requirement (listed under each name). Open a student to see each item and send them a reminder.",
   on_hold:
-    "Not eligible right now: an approved report card shows a failing class, or staff put them on hold. Open a student and use “Take off hold” to clear it.",
+    "Not eligible right now: an approved monthly check-in shows a class not passing, or staff put them on hold. Open a student and use “Take off hold” to clear it.",
   paused: "Paused accounts are locked and can't log in. Open one and press “Re-activate” to unlock it.",
 };
 
@@ -54,6 +56,8 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
         return (u.role ?? "student") === "student" && !u.banned && e?.status === filter;
       case "active":
         return (u.role ?? "student") === "student" && !u.banned;
+      case "ged":
+        return (u.role ?? "student") === "student" && (u.schoolStatus ?? "in_school") !== "in_school";
       case "pending":
         return !u.onboardedAt && u.role === "student";
       case "paused":
@@ -168,6 +172,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
                   ) : (
                     <>
                       {!u.onboardedAt && <Pill>Not activated</Pill>}
+                      {u.schoolStatus && u.schoolStatus !== "in_school" && <Pill tone="blue">{SCHOOL_STATUS_LABEL[u.schoolStatus]}</Pill>}
                       {status && <Pill tone={status.tone}>{status.label}</Pill>}
                     </>
                   )}

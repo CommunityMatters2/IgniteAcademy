@@ -12,6 +12,7 @@ import {
   profile,
   reminderLog,
   reportCard,
+  schoolCheckin,
   user,
   type ReminderKind,
 } from "@/db/schema";
@@ -113,21 +114,12 @@ export async function buildStudentReminders({ withLinks = true } = {}): Promise<
         done++;
         continue;
       }
-      if (c.key === "report") {
+      if (c.key === "monthly") {
         todos.push(
           c.state === "failed"
-            ? { key: "report", emoji: "📚", title: "Let's get your grades up", detail: "Book a tutoring session in the Help Center.", href: abs("/help") }
-            : {
-                key: "report",
-                emoji: "📄",
-                title: "Upload your report card",
-                // The default hint repeats the title; a sent-back card keeps its "check the note" hint.
-                detail: c.hint.startsWith("Upload") ? "A clear phone photo or PDF works." : c.hint,
-                href: abs(c.href),
-              },
+            ? { key: "monthly", emoji: "📚", title: "Let's get your grades up", detail: "Book a tutoring session in the Help Center.", href: abs("/help") }
+            : { key: "monthly", emoji: "📅", title: "Send your monthly school check-in", detail: c.hint, href: abs(c.href) },
         );
-      } else if (c.key === "attendance") {
-        todos.push({ key: "attendance", emoji: "🏫", title: "Send your school check-in", detail: c.hint, href: abs(c.href) });
       } else if (c.key === "counselor") {
         todos.push({ key: "counselor", emoji: "🧑‍🏫", title: "Add your guidance counselor", detail: "Their name and email.", href: abs(c.href) });
       }
@@ -185,7 +177,8 @@ export async function buildAdminDigest(): Promise<DigestItem[]> {
     .from(user)
     .leftJoin(profile, eq(profile.userId, user.id))
     .where(and(eq(user.role, "student"), or(isNull(user.banned), eq(user.banned, false))));
-  const [cards, checkins, claims, help, ideas, reports, stale, activated] = await Promise.all([
+  const [monthly, cards, checkins, claims, help, ideas, reports, stale, activated] = await Promise.all([
+    db.select({ n: count() }).from(schoolCheckin).where(eq(schoolCheckin.status, "pending")),
     db.select({ n: count() }).from(reportCard).where(eq(reportCard.status, "pending")),
     db.select({ n: count() }).from(attendanceCheckin).where(eq(attendanceCheckin.status, "pending")),
     db.select({ n: count() }).from(badgeClaim).where(eq(badgeClaim.status, "pending")),
@@ -197,8 +190,9 @@ export async function buildAdminDigest(): Promise<DigestItem[]> {
   ]);
   const notSetUp = students.filter((s) => !activated.has(s.id) || !s.onboardedAt).length;
   const items: DigestItem[] = [
-    { key: "cards", emoji: "📄", label: "Report cards to review", count: n(cards), href: abs("/admin/reviews?tab=cards") },
-    { key: "checkins", emoji: "🏫", label: "School check-ins to verify", count: n(checkins), href: abs("/admin/reviews?tab=checkins") },
+    { key: "monthly", emoji: "📅", label: "Monthly school check-ins to review", count: n(monthly), href: abs("/admin/reviews?tab=monthly") },
+    { key: "cards", emoji: "📄", label: "Older report cards to review", count: n(cards), href: abs("/admin/reviews?tab=cards") },
+    { key: "checkins", emoji: "🏫", label: "Older weekly check-ins to verify", count: n(checkins), href: abs("/admin/reviews?tab=checkins") },
     { key: "claims", emoji: "🏅", label: "Badge claims", count: n(claims), href: abs("/admin/reviews?tab=claims") },
     { key: "help", emoji: "🙋", label: "Open help requests", count: n(help), href: abs("/admin/sessions") },
     { key: "clock", emoji: "⏰", label: "Missed clock-outs to fix", count: n(stale), href: abs("/admin/clock") },
@@ -326,7 +320,13 @@ export const SAMPLE_STUDENT_REMINDER = (): StudentReminder => ({
   firstName: "Jordan",
   progress: { done: 2, total: 5 },
   todos: [
-    { key: "report", emoji: "📄", title: "Upload your report card", detail: "A clear phone photo or PDF works.", href: abs("/school") },
+    {
+      key: "monthly",
+      emoji: "📅",
+      title: "Send your monthly school check-in",
+      detail: "Upload your November attendance, grades & GPA (was due Mon, Dec 7).",
+      href: abs("/school?add=monthly"),
+    },
     { key: "counselor", emoji: "🧑‍🏫", title: "Add your guidance counselor", detail: "Their name and email.", href: abs("/me/profile") },
     { key: "profile", emoji: "✨", title: "Complete your profile", detail: "Add a photo and a parent or guardian.", href: abs("/me/profile") },
   ],
@@ -342,7 +342,6 @@ export const SAMPLE_STUDENT_REMINDER = (): StudentReminder => ({
 });
 
 export const SAMPLE_DIGEST = (): DigestItem[] => [
-  { key: "cards", emoji: "📄", label: "Report cards to review", count: 4, href: abs("/admin/reviews?tab=cards") },
-  { key: "checkins", emoji: "🏫", label: "School check-ins to verify", count: 7, href: abs("/admin/reviews?tab=checkins") },
+  { key: "monthly", emoji: "📅", label: "Monthly school check-ins to review", count: 6, href: abs("/admin/reviews?tab=monthly") },
   { key: "clock", emoji: "⏰", label: "Missed clock-outs to fix", count: 3, href: abs("/admin/clock") },
 ];

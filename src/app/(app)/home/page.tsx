@@ -16,7 +16,7 @@ import { getSettings } from "@/lib/settings";
 import {
   getAnnouncements,
   getBadgeCount,
-  getCheckinStreak,
+  getMonthlyStreak,
   getNextSignedUpSession,
   getOpenForms,
   getUpcomingBirthdays,
@@ -36,7 +36,7 @@ export default async function HomePage({ searchParams }: PageProps<"/home">) {
     getUserMonthPoints(user.id, month),
     getLeaderboard(month, 100),
     getBadgeCount(user.id),
-    getCheckinStreak(user.id),
+    getMonthlyStreak(user.id),
     getNextSignedUpSession(user.id),
     getAnnouncements(3),
     getOpenForms(user.id, profile.cohortId),
@@ -103,13 +103,13 @@ export default async function HomePage({ searchParams }: PageProps<"/home">) {
             {points} pts · {monthLabel(month).split(" ")[0]}
           </p>
         </Link>
-        <Link href="/school#attendance" className="group rounded-3xl border border-border bg-surface p-4 transition-colors hover:border-brand/50">
+        <Link href="/school" className="group rounded-3xl border border-border bg-surface p-4 transition-colors hover:border-brand/50">
           <div className="flex items-center justify-between">
             <Flame className={streak > 0 ? "size-5 text-[#ff8a3d]" : "size-5 text-muted"} />
             <ArrowUpRight className="size-4 text-muted" />
           </div>
-          <p className="mt-3 font-display text-3xl font-bold tabular-nums">{streak}</p>
-          <p className="text-xs text-muted">week check-in streak</p>
+          <p className="mt-3 font-display text-3xl font-bold tabular-nums">{profile.schoolStatus === "in_school" ? streak : "✓"}</p>
+          <p className="text-xs text-muted">{profile.schoolStatus === "in_school" ? `month check-in streak` : "school uploads not needed"}</p>
         </Link>
         <Link href="/awards" className="group rounded-3xl border border-border bg-surface p-4 transition-colors hover:border-gold/50">
           <div className="flex items-center justify-between">

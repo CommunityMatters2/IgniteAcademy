@@ -9,8 +9,8 @@ This session focuses on **grades and school attendance**: IGNITE is a privilege,
 ### Students (mobile app)
 | | |
 |---|---|
-| **Home** | Eligibility ring (Eligible / Needs action / On hold) with a checklist, this month's rank and points, check-in streak, badges, next tutoring session, birthdays and announcements |
-| **School** | Report card upload (photo/PDF from the camera, optional grades per class), weekly attendance check-in with proof, guidance counselor status |
+| **Home** | Eligibility ring (Eligible / Needs action / On hold) with a checklist, this month's rank and points, monthly check-in streak, badges, next tutoring session, birthdays and announcements |
+| **School** | One **monthly school check-in**, due the first Monday of each month: Infinite Campus attendance & tardies (up to 3 screenshots), grades / report card (up to 6), and GPA (up to 2), labeled by month. Photos are shrunk in the browser and uploaded one at a time. Guidance counselor status. Students that staff mark **GED program** or **Out of school** skip all school requirements |
 | **Help Center** | ORBIT tutoring sessions with sign-up, Zoom links shown only to signed-up students, and help requests |
 | **Awards** | Badge cabinet (Comeback Kid, Licensed Driver, Lifeguard Certified…). Students claim milestones with proof |
 | **Leaderboard** | Scholar of the Month podium, top 5, hall of fame. Shows first name + last initial, with an opt-out |
@@ -26,7 +26,7 @@ This session focuses on **grades and school attendance**: IGNITE is a privilege,
   - Per-student profile with eligibility, uploads and points
   - Roles (student / tutor / admin) and eligibility override
   - Pause or re-activate, password reset email, **view as student** (impersonation), delete
-- **Review queue**: approve or send back report cards, check-ins and badge claims. Approving awards points and notifies the student in the app and by email
+- **Review queue**: approve or send back monthly school check-ins (with a full-screen photo viewer, and fields to correct passing / absences / tardies / GPA) and badge claims. Tabs for older report cards and weekly check-ins appear only while one is still waiting. Approving awards points and notifies the student in the app and by email
 - **Counselor verification**: emails the counselor a secure link to a 3-question form (no login)
 - **Help Center**: create sessions (repeating weekly), mark attendance, resolve help requests
 - **Awards**: manage the badge catalog and award badges by hand
@@ -38,7 +38,7 @@ This session focuses on **grades and school attendance**: IGNITE is a privilege,
 ### Automations (Vercel Cron)
 - `/api/cron/birthdays`: daily birthday email, bonus points and in-app notification
 - `/api/cron/reminders`: daily reminder email for tutoring sessions in the next 24 hours
-- `/api/cron/weekly-reminders`: Monday-morning reminder emails. Students get a short to-do list (account setup, report card, check-ins, counselor, profile) plus clock reminders (forgotten clock-outs, no visit in 7+ days). Admins get a digest of everything waiting for review. Preview, test or send them any time from **Admin → Reminder emails**. Nobody gets the same email twice within 3 days. The animated banners in `public/email/` are made by `npx tsx scripts/make-email-art.ts`.
+- `/api/cron/weekly-reminders`: Monday-morning reminder emails. Students get a short to-do list (account setup, monthly school check-in, counselor, profile) plus clock reminders (forgotten clock-outs, no visit in 7+ days). Admins get a digest of everything waiting for review. Preview, test or send them any time from **Admin → Reminder emails**. Nobody gets the same email twice within 3 days. The animated banners in `public/email/` are made by `npx tsx scripts/make-email-art.ts`.
 
 ## Tech
 Next.js 16 (App Router, Cache Components, Server Actions) · React 19 · Tailwind CSS v4 · Better Auth (email + password, admin plugin) · Drizzle ORM · Neon Postgres · Vercel Blob (private) · Resend + React Email · Motion · Vaul.
@@ -77,7 +77,7 @@ Without `BLOB_READ_WRITE_TOKEN`, uploads are saved to `./.uploads`. Without `RES
 
 ## Privacy and security notes
 - **Invite-only.** Public sign-up is disabled.
-- **Uploads are private.** Report cards, attendance proof and claims sit in a private Blob store. They're served through `/api/files`, which allows only the owner and admins.
+- **Uploads are private.** Monthly check-in photos, older report cards and attendance proof, and claims sit in a private Blob store. They're served through `/api/files`, which allows only the owner and admins.
 - **Every page and server action re-checks the session and role** on the server; the proxy is only a fast redirect.
 - **Pausing an account** signs the student out everywhere. **Deleting an account** also deletes their uploaded files.
 - **Leaderboards show first name + last initial only**, and students can opt out completely.

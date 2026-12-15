@@ -4,22 +4,27 @@ import { asc, eq } from "drizzle-orm";
 import { ReviewActions } from "@/components/admin/admin-forms";
 import { FilePreview } from "@/components/admin/file-preview";
 import { CheckinVerifyFields } from "@/components/admin/checkin-verify";
+import { PhotoGallery } from "@/components/admin/photo-gallery";
 import { Avatar } from "@/components/ui/avatar";
 import { Card, EmptyState, PageHeader, Pill } from "@/components/ui/primitives";
 import { db } from "@/db";
-import { attendanceCheckin, badgeClaim, reportCard } from "@/db/schema";
-import { reviewCheckinAction, reviewClaimAction, reviewReportCardAction } from "@/actions/admin";
+import { attendanceCheckin, badgeClaim, reportCard, schoolCheckin } from "@/db/schema";
+import { reviewCheckinAction, reviewClaimAction, reviewMonthlyCheckinAction, reviewReportCardAction } from "@/actions/admin";
 import { getPendingCounts } from "@/lib/admin-data";
-import { prettyDate } from "@/lib/dates";
+import { monthLabel, prettyDate } from "@/lib/dates";
+import { NO_GPA } from "@/lib/monthly";
+import { fileUrl } from "@/lib/storage";
 import { requireAdmin } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Review queue" };
 
 const TABS = [
-  { key: "cards", label: "Report cards" },
-  { key: "checkins", label: "Check-ins" },
+  { key: "monthly", label: "Monthly check-ins" },
   { key: "claims", label: "Badge claims" },
+  // Retired uploads: the tabs only show while something from before the monthly check-in is still waiting.
+  { key: "cards", label: "Old report cards" },
+  { key: "checkins", label: "Old weekly check-ins" },
 ] as const;
 
 function Student({ id, name, avatarKey, sub }: { id: string; name: string; avatarKey?: string | null; sub: string }) {
@@ -37,15 +42,16 @@ function Student({ id, name, avatarKey, sub }: { id: string; name: string; avata
 export default async function ReviewsPage({ searchParams }: PageProps<"/admin/reviews">) {
   await requireAdmin();
   const sp = await searchParams;
-  const tab = TABS.some((t) => t.key === sp.tab) ? (sp.tab as (typeof TABS)[number]["key"]) : "cards";
+  const tab = TABS.some((t) => t.key === sp.tab) ? (sp.tab as (typeof TABS)[number]["key"]) : "monthly";
   const counts = await getPendingCounts();
-  const countFor = { cards: counts.cards, checkins: counts.checkins, claims: counts.claims };
+  const countFor = { monthly: counts.monthly, cards: counts.cards, checkins: counts.checkins, claims: counts.claims };
+  const tabs = TABS.filter((t) => (t.key !== "cards" && t.key !== "checkins") || countFor[t.key] > 0 || tab === t.key);
 
   return (
     <div className="animate-rise">
       <PageHeader title="Review queue" subtitle="Approve submissions to award points and keep eligibility current." />
       <div className="no-scrollbar mb-6 flex gap-2 overflow-x-auto">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <Link
             key={t.key}
             href={`/admin/reviews?tab=${t.key}`}
@@ -61,10 +67,112 @@ export default async function ReviewsPage({ searchParams }: PageProps<"/admin/re
           </Link>
         ))}
       </div>
+      {tab === "monthly" && <MonthlyCheckins />}
       {tab === "cards" && <ReportCards />}
       {tab === "checkins" && <Checkins />}
       {tab === "claims" && <Claims />}
     </div>
+  );
+}
+
+const KIND_ORDER = { attendance: 0, grades: 1, gpa: 2 } as const;
+const KIND_TITLE = { attendance: "Attendance & tardies", grades: "Grades", gpa: "GPA" } as const;
+
+async function MonthlyCheckins() {
+  const items = await db.query.schoolCheckin.findMany({
+    where: eq(schoolCheckin.status, "pending"),
+    orderBy: [asc(schoolCheckin.month), asc(schoolCheckin.updatedAt)],
+    with: { user: { with: { profile: true } }, files: true },
+  });
+  if (!items.length) return <EmptyState icon="✨" title="No monthly check-ins waiting" body="New ones come in around the first Monday of each month." />;
+  return (
+    <>
+      <p className="mb-4 rounded-2xl bg-info-soft px-4 py-3 text-sm">
+        Tap a photo to see it full size. Check the attendance screenshot covers the right month, the grades show every class, and
+        confirm whether <b>every class is passing</b> — an approved check-in with a class not passing puts the student on hold.
+      </p>
+      <div className="grid gap-4 md:grid-cols-2">
+        {items.map((c) => {
+          const files = [...c.files].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.position - b.position);
+          const resent = c.updatedAt.getTime() - c.createdAt.getTime() > 60_000;
+          return (
+            <Card key={c.id} className="space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <Student
+                  id={c.userId}
+                  name={c.user.name}
+                  avatarKey={c.user.profile?.avatarKey}
+                  sub={`${c.user.profile?.school ?? "School not set"} · sent ${prettyDate(c.updatedAt, "MMM d")}${resent ? " (updated)" : ""}`}
+                />
+                <Pill tone="blue">{monthLabel(c.month)}</Pill>
+              </div>
+              {(["attendance", "grades", "gpa"] as const).map((kind) => {
+                const group = files.filter((f) => f.kind === kind);
+                if (!group.length && kind === "gpa" && c.gpa === NO_GPA) return null;
+                return (
+                  <div key={kind}>
+                    <p className="mb-1.5 text-xs font-semibold text-muted uppercase">
+                      {KIND_TITLE[kind]} · {group.length} photo{group.length === 1 ? "" : "s"}
+                    </p>
+                    <PhotoGallery
+                      photos={group.map((f, i) => ({
+                        url: fileUrl(f.fileKey)!,
+                        contentType: f.contentType,
+                        label: `${KIND_TITLE[kind]} ${i + 1}`,
+                      }))}
+                    />
+                  </div>
+                );
+              })}
+              <div className="flex flex-wrap gap-1.5 text-xs">
+                <Pill>{c.gpa === NO_GPA ? "School shows no GPA" : c.gpa ? `GPA ${c.gpa}` : "GPA not typed"}</Pill>
+                {c.daysAbsent != null && <Pill tone={c.daysAbsent ? "gold" : "green"}>{c.daysAbsent} absent</Pill>}
+                {c.timesLate != null && <Pill tone={c.timesLate ? "gold" : "green"}>{c.timesLate} late</Pill>}
+                <Pill tone={c.allPassing === true ? "green" : c.allPassing === false ? "red" : "neutral"}>
+                  Student says: {c.allPassing === true ? "passing all" : c.allPassing === false ? "not all passing" : "not sure"}
+                </Pill>
+              </div>
+              {c.note && <p className="rounded-2xl bg-surface-2 px-3 py-2 text-sm">“{c.note}”</p>}
+              <ReviewActions
+                action={reviewMonthlyCheckinAction}
+                id={c.id}
+                extra={
+                  <div className="space-y-2 rounded-2xl border border-border p-3">
+                    <p className="text-xs font-semibold text-muted uppercase">What the screenshots show</p>
+                    <label className="flex items-center justify-between gap-3 text-sm">
+                      <span>Every class passing?</span>
+                      <select
+                        name="allPassing"
+                        defaultValue={c.allPassing === true ? "yes" : c.allPassing === false ? "no" : "unknown"}
+                        className="h-9 rounded-xl border border-border bg-surface-2 px-2 text-sm"
+                      >
+                        <option value="unknown">Choose…</option>
+                        <option value="yes">Yes</option>
+                        <option value="no">No</option>
+                      </select>
+                    </label>
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <label className="space-y-1">
+                        <span className="text-muted">Absent</span>
+                        <input name="daysAbsent" type="number" min={0} max={31} defaultValue={c.daysAbsent ?? ""} className="h-9 w-full rounded-xl border border-border bg-surface-2 px-2 text-sm" />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-muted">Late</span>
+                        <input name="timesLate" type="number" min={0} max={31} defaultValue={c.timesLate ?? ""} className="h-9 w-full rounded-xl border border-border bg-surface-2 px-2 text-sm" />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-muted">GPA</span>
+                        <input name="gpa" maxLength={10} defaultValue={c.gpa ?? ""} className="h-9 w-full rounded-xl border border-border bg-surface-2 px-2 text-sm" />
+                      </label>
+                    </div>
+                  </div>
+                }
+              />
+            </Card>
+          );
+        })}
+      </div>
+    </>
   );
 }
 

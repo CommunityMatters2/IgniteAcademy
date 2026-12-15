@@ -101,6 +101,9 @@ export const term = pgTable("term", {
   createdAt: createdAt(),
 });
 
+export const SCHOOL_STATUSES = ["in_school", "ged", "out_of_school"] as const;
+export type SchoolStatus = (typeof SCHOOL_STATUSES)[number];
+
 export const profile = pgTable("profile", {
   userId: text("user_id")
     .primaryKey()
@@ -124,6 +127,8 @@ export const profile = pgTable("profile", {
   eligibilityOverride: text("eligibility_override"),
   /** Staff note explaining an override (e.g. why a student is on hold). Shown to the student. */
   eligibilityNote: text("eligibility_note"),
+  /** Set by staff. GED / out-of-school students skip all school requirements (uploads, counselor). */
+  schoolStatus: text("school_status").$type<SchoolStatus>().notNull().default("in_school"),
   onboardedAt: timestamp("onboarded_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -208,6 +213,55 @@ export const attendanceCheckin = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("checkin_user_week_idx").on(t.userId, t.weekOf)],
+);
+
+/**
+ * Monthly school check-in (replaces the weekly attendance check-in and the per-term report card upload).
+ * One per student per month: Infinite Campus attendance & tardies, grades/report card and GPA screenshots.
+ * Due the first Monday of the following month.
+ */
+export const schoolCheckin = pgTable(
+  "school_checkin",
+  {
+    id: id(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** "YYYY-MM": the month this check-in covers (e.g. "2026-11" = attendance for November). */
+    month: text("month").notNull(),
+    /** What the student reports from their screenshots; staff can correct these when reviewing. */
+    gpa: text("gpa"),
+    allPassing: boolean("all_passing"),
+    daysAbsent: integer("days_absent"),
+    timesLate: integer("times_late"),
+    note: text("note"),
+    status: text("status").$type<ReviewStatus>().notNull().default("pending"),
+    reviewNote: text("review_note"),
+    reviewedBy: text("reviewed_by"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("school_checkin_user_month_idx").on(t.userId, t.month)],
+);
+
+export const CHECKIN_FILE_KINDS = ["attendance", "grades", "gpa"] as const;
+export type CheckinFileKind = (typeof CHECKIN_FILE_KINDS)[number];
+
+export const schoolCheckinFile = pgTable(
+  "school_checkin_file",
+  {
+    id: id(),
+    checkinId: text("checkin_id")
+      .notNull()
+      .references(() => schoolCheckin.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<CheckinFileKind>().notNull(),
+    fileKey: text("file_key").notNull(),
+    fileName: text("file_name"),
+    contentType: text("content_type"),
+    position: integer("position").notNull().default(0),
+  },
+  (t) => [index("school_checkin_file_checkin_idx").on(t.checkinId)],
 );
 
 export const counselorVerification = pgTable("counselor_verification", {
@@ -624,6 +678,7 @@ export const userRelations = relations(user, ({ one, many }) => ({
   profile: one(profile, { fields: [user.id], references: [profile.userId] }),
   reportCards: many(reportCard),
   checkins: many(attendanceCheckin),
+  schoolCheckins: many(schoolCheckin),
   badges: many(userBadge),
 }));
 
@@ -644,6 +699,15 @@ export const gradeRelations = relations(grade, ({ one }) => ({
 
 export const checkinRelations = relations(attendanceCheckin, ({ one }) => ({
   user: one(user, { fields: [attendanceCheckin.userId], references: [user.id] }),
+}));
+
+export const schoolCheckinRelations = relations(schoolCheckin, ({ one, many }) => ({
+  user: one(user, { fields: [schoolCheckin.userId], references: [user.id] }),
+  files: many(schoolCheckinFile),
+}));
+
+export const schoolCheckinFileRelations = relations(schoolCheckinFile, ({ one }) => ({
+  checkin: one(schoolCheckin, { fields: [schoolCheckinFile.checkinId], references: [schoolCheckin.id] }),
 }));
 
 export const clockSessionRelations = relations(clockSession, ({ one }) => ({

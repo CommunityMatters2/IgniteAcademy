@@ -49,7 +49,7 @@ export default async function LeaderboardPage() {
             Scholar of the <span className="text-gold">Month</span>
           </>
         }
-        subtitle="Earn points for approved report cards, on-time weeks, tutoring and badges. #1 gets crowned."
+        subtitle="Earn points for monthly school check-ins, passing grades, tutoring and badges. #1 gets crowned."
       />
 
       {top.length ? (
@@ -113,9 +113,9 @@ export default async function LeaderboardPage() {
       <SectionTitle>How to earn</SectionTitle>
       <div className="grid grid-cols-2 gap-2 text-sm">
         {[
-          ["📄", "Approved report card"],
+          ["📅", "Monthly school check-in"],
           ["✅", "Passing every class"],
-          ["⏰", "On-time week check-ins"],
+          ["⏰", "Clocking in at IGNITE"],
           ["📚", "Attending tutoring"],
           ["⭐", "Earning badges"],
           ["💡", "Ideas that ship"],

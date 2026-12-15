@@ -93,10 +93,9 @@ export default async function AdminDashboard() {
                 Review <ArrowRight />
               </Link>
             </div>
-            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="mt-4 grid grid-cols-3 gap-2">
               {[
-                ["Report cards", pending.cards, "/admin/reviews?tab=cards"],
-                ["Check-ins", pending.checkins, "/admin/reviews?tab=checkins"],
+                ["Monthly check-ins", pending.monthly, "/admin/reviews?tab=monthly"],
                 ["Badge claims", pending.claims, "/admin/reviews?tab=claims"],
                 ["Help requests", pending.help, "/admin/sessions#requests"],
               ].map(([label, n, href]) => (

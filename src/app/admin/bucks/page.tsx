@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { asc, desc } from "drizzle-orm";
-import { CalendarPlus, Gift, HandHeart, Pencil, Plus, Send, Trash2 } from "lucide-react";
+import { CalendarPlus, FileUp, Gift, HandHeart, Pencil, Plus, Send, Trash2 } from "lucide-react";
 import {
   AddHoursForm,
   AdjustBucksForm,
@@ -9,6 +9,7 @@ import {
   EditHourForm,
   EventForm,
   GiveTaskForm,
+  ImportSheetForm,
   LiveToggle,
   ProgramGoalForm,
   RecordEventHoursForm,
@@ -204,7 +205,10 @@ async function Hours({ students, cohorts, today }: { students: Students; cohorts
       <section>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-lg font-semibold">Events ({events.length})</h2>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Sheet title="Import hours sheet" description="Add hours from your Excel sheet." trigger={<Button size="sm" variant="secondary"><FileUp /> Import sheet</Button>}>
+              <ImportSheetForm />
+            </Sheet>
             <Sheet title="Record hours for an event" description="Check off everyone who helped." trigger={<Button size="sm" variant="gold"><CalendarPlus /> Record hours</Button>}>
               <RecordEventHoursForm events={eventRows} students={students} cohorts={cohorts} today={today} />
             </Sheet>

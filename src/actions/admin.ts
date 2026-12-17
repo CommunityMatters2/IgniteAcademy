@@ -49,6 +49,7 @@ import { getSettings, saveSettings, type ProgramSettings } from "@/lib/settings"
 import { monthLabel, prettyDate, zonedToday, zonedWallToDate } from "@/lib/dates";
 import { maybeAwardVisitPoints } from "@/lib/clock";
 import { awardBucks, formatHours, getTaskStates, type BucksTask } from "@/lib/bucks";
+import { ImportError, importServiceSheet } from "@/lib/service-import";
 import { getEligibility, SCHOOL_STATUS_LABEL } from "@/lib/eligibility";
 import { isMonth } from "@/lib/monthly";
 import {
@@ -1020,6 +1021,27 @@ export async function deleteServiceHourAction(_: ActionState, fd: FormData): Pro
   await audit(me.id, "service_hours.delete", { type: "service_hour", id }, { userId: h.userId, hours: h.hours, organization: h.organization, date: h.date });
   revalidateService();
   return { ok: true, message: "Entry deleted." };
+}
+
+export async function importServiceSheetAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const file = fd.get("sheet");
+  if (!(file instanceof File) || !file.size) return { error: "Choose the CSV file first." };
+  if (!/\.csv$/i.test(file.name)) return { error: "Save the sheet as CSV first (Excel: File → Save As → CSV)." };
+  if (file.size > 1_000_000) return { error: "That file is too big for an hours sheet (1 MB max)." };
+  const apply = str(fd.get("mode")) === "apply";
+  try {
+    const res = await importServiceSheet(new Uint8Array(await file.arrayBuffer()), { apply, by: me.id });
+    if (apply) {
+      await audit(me.id, "service_hours.import", undefined, { file: file.name, added: res.added, skipped: res.skipped, unmatched: res.unmatched });
+      revalidateService();
+    }
+    return { ok: true, message: [apply ? "✅ Imported." : "👀 Preview only. Nothing saved yet.", ...res.report].join("\n") };
+  } catch (err) {
+    if (err instanceof ImportError) return { error: err.message };
+    console.error(err);
+    return { error: "Couldn't read that file. Make sure it's the Community Service Hours tab saved as CSV." };
+  }
 }
 
 export async function saveServiceGoalAction(_: ActionState, fd: FormData): Promise<ActionState> {

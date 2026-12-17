@@ -29,6 +29,7 @@ import {
   schoolCheckin,
   schoolCheckinFile,
   SCHOOL_STATUSES,
+  serviceEvent,
   serviceHour,
   type SchoolStatus,
   sessionSignup,
@@ -879,6 +880,171 @@ export async function addServiceHoursAction(_: ActionState, fd: FormData): Promi
   return { ok: true, message: `${formatHours(hours)} hours added.` };
 }
 
+/* ───────────── Service events, editing hours & goals ───────────── */
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** Hours in quarter steps, 0.25–24; null when invalid. */
+function readHours(v: FormDataEntryValue | null) {
+  const h = Number(str(v));
+  return h > 0 && h <= 24 && Number.isInteger(h * 4) ? h : null;
+}
+/** Goal hours 1–500 in quarter steps; blank = null (no goal). undefined = invalid. */
+function readGoal(v: FormDataEntryValue | null) {
+  const raw = str(v);
+  if (!raw) return null;
+  const g = Number(raw);
+  return g > 0 && g <= 500 && Number.isInteger(g * 4) ? g : undefined;
+}
+function revalidateService() {
+  revalidatePath("/admin", "layout");
+  revalidatePath("/bucks");
+  revalidatePath("/home");
+}
+
+export async function saveServiceEventAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const name = str(fd.get("name")).slice(0, 120);
+  const date = str(fd.get("date")) || null;
+  const defaultHours = readHours(fd.get("defaultHours"));
+  if (name.length < 2) return { error: "Give the event a name." };
+  if (date && !ISO_DATE.test(date)) return { error: "Check the date." };
+  if (defaultHours == null) return { error: "Default hours must be 0.25 to 24." };
+  const values = { name, date, defaultHours, active: fd.get("active") === "on" };
+  const id = str(fd.get("id"));
+  if (id) {
+    const before = await db.query.serviceEvent.findFirst({ where: eq(serviceEvent.id, id) });
+    if (!before) return { error: "Event not found." };
+    await db.update(serviceEvent).set(values).where(eq(serviceEvent.id, id));
+    // Keep the hours recorded for this event in step with its name and date.
+    const patch: Partial<typeof serviceHour.$inferInsert> = {};
+    if (before.name !== name) patch.organization = name;
+    if (date && before.date !== date) patch.date = date;
+    if (Object.keys(patch).length) await db.update(serviceHour).set(patch).where(eq(serviceHour.eventId, id));
+  } else {
+    await db.insert(serviceEvent).values(values);
+  }
+  await audit(me.id, id ? "service_event.update" : "service_event.create", id ? { type: "service_event", id } : undefined, { name, date });
+  revalidateService();
+  return { ok: true, message: "Event saved." };
+}
+
+export async function deleteServiceEventAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const id = str(fd.get("id"));
+  const ev = await db.query.serviceEvent.findFirst({ where: eq(serviceEvent.id, id) });
+  if (!ev) return { error: "Event not found." };
+  // Hours already recorded stay on students' records (the event link is cleared).
+  await db.delete(serviceEvent).where(eq(serviceEvent.id, id));
+  await audit(me.id, "service_event.delete", { type: "service_event", id }, { name: ev.name });
+  revalidateService();
+  return { ok: true, message: `“${ev.name}” removed. Hours already recorded were kept.` };
+}
+
+export async function recordEventHoursAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const ev = await db.query.serviceEvent.findFirst({ where: eq(serviceEvent.id, str(fd.get("eventId"))) });
+  if (!ev) return { error: "Pick an event." };
+  const hours = readHours(fd.get("hours"));
+  if (hours == null) return { error: "Hours must be 0.25 to 24, in quarter hours." };
+  const date = str(fd.get("date")) || ev.date;
+  if (!date || !ISO_DATE.test(date)) return { error: "Pick the date of the event." };
+  const userIds = [...new Set(fd.getAll("userIds").map((v) => str(v)).filter(Boolean))];
+  if (!userIds.length) return { error: "Pick at least one student." };
+  const existing = await db
+    .select({ userId: serviceHour.userId })
+    .from(serviceHour)
+    .where(and(eq(serviceHour.eventId, ev.id), inArray(serviceHour.userId, userIds), ne(serviceHour.status, "rejected")));
+  const have = new Set(existing.map((e) => e.userId));
+  const add = userIds.filter((u) => !have.has(u));
+  if (add.length) {
+    await db.insert(serviceHour).values(
+      add.map((userId) => ({
+        userId,
+        organization: ev.name,
+        eventId: ev.id,
+        date,
+        hours,
+        status: "approved" as const,
+        reviewedBy: me.id,
+        reviewedAt: new Date(),
+        createdBy: me.id,
+      })),
+    );
+    for (const userId of add) await notify(userId, `${formatHours(hours)} service hours added 🌱`, ev.name, "/bucks#service");
+  }
+  await audit(me.id, "service_event.record", { type: "service_event", id: ev.id }, { added: add.length, skipped: have.size });
+  revalidateService();
+  if (!add.length) return { error: "Everyone you picked already has hours for this event." };
+  return {
+    ok: true,
+    message: `${formatHours(hours)} hours added for ${add.length} student${add.length === 1 ? "" : "s"}.${have.size ? ` ${have.size} already had this event.` : ""}`,
+  };
+}
+
+export async function updateServiceHourAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const id = str(fd.get("id"));
+  const h = await db.query.serviceHour.findFirst({ where: eq(serviceHour.id, id) });
+  if (!h) return { error: "Entry not found." };
+  const hours = readHours(fd.get("hours"));
+  const date = str(fd.get("date"));
+  if (hours == null) return { error: "Hours must be 0.25 to 24, in quarter hours." };
+  if (!ISO_DATE.test(date)) return { error: "Pick the date." };
+  const eventId = str(fd.get("eventId")) || null;
+  const ev = eventId ? await db.query.serviceEvent.findFirst({ where: eq(serviceEvent.id, eventId) }) : null;
+  const organization = ev?.name ?? str(fd.get("organization")).slice(0, 120);
+  if (organization.length < 2) return { error: "Pick an event or type where they volunteered." };
+  const status = str(fd.get("status"));
+  await db
+    .update(serviceHour)
+    .set({
+      hours,
+      date,
+      organization,
+      eventId: ev?.id ?? null,
+      activity: opt(fd.get("activity")),
+      ...(status === "approved" || status === "pending" || status === "rejected" ? { status } : {}),
+    })
+    .where(eq(serviceHour.id, id));
+  await audit(me.id, "service_hours.update", { type: "service_hour", id }, { from: { hours: h.hours, date: h.date }, to: { hours, date } });
+  revalidateService();
+  return { ok: true, message: "Entry updated." };
+}
+
+export async function deleteServiceHourAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const id = str(fd.get("id"));
+  const h = await db.query.serviceHour.findFirst({ where: eq(serviceHour.id, id) });
+  if (!h) return { error: "Entry not found." };
+  await db.delete(serviceHour).where(eq(serviceHour.id, id));
+  await audit(me.id, "service_hours.delete", { type: "service_hour", id }, { userId: h.userId, hours: h.hours, organization: h.organization, date: h.date });
+  revalidateService();
+  return { ok: true, message: "Entry deleted." };
+}
+
+export async function saveServiceGoalAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const goal = readGoal(fd.get("goal"));
+  if (goal === undefined) return { error: "Enter a number of hours from 1 to 500, or leave it blank." };
+  const cur = await getSettings();
+  await saveSettings({ ...cur, serviceHoursGoal: goal });
+  await audit(me.id, "service_goal.update", undefined, { goal });
+  revalidateService();
+  return { ok: true, message: goal == null ? "Goal cleared. Students see their hours without a goal." : `Goal set: ${formatHours(goal)} hours.` };
+}
+
+export async function setStudentServiceGoalAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const userId = str(fd.get("userId"));
+  const goal = readGoal(fd.get("goal"));
+  if (!userId) return { error: "Pick a student." };
+  if (goal === undefined) return { error: "Enter a number of hours from 1 to 500, or leave it blank to use the program goal." };
+  await db.update(profile).set({ serviceHoursGoal: goal }).where(eq(profile.userId, userId));
+  await audit(me.id, "service_goal.student", { type: "user", id: userId }, { goal });
+  revalidateService();
+  return { ok: true, message: goal == null ? "Using the program goal." : `Custom goal: ${formatHours(goal)} hours.` };
+}
+
 /* ───────────────────────── Counselor verification ───────────────────────── */
 
 export async function sendCounselorVerificationAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -1304,6 +1470,7 @@ export async function saveSettingsAction(_: ActionState, fd: FormData): Promise<
   const startMonth = str(fd.get("monthlyStartMonth"));
   if (!isMonth(startMonth)) return { error: "Pick the first month students must check in for." };
   const next: ProgramSettings = {
+    ...cur,
     requireMonthlyCheckin: fd.get("requireMonthlyCheckin") === "on",
     monthlyStartMonth: startMonth,
     requireCounselor: fd.get("requireCounselor") === "on",

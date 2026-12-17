@@ -22,6 +22,8 @@ export type ProgramSettings = {
     birthday: number;
     clockVisit: number;
   };
+  /** Community service hours each student needs. Null = no goal shown (staff can still set one per student). */
+  serviceHoursGoal: number | null;
   /** Program site for location-checked clock in / out. lat/lng null = not set up yet. */
   clock: {
     enabled: boolean;
@@ -50,6 +52,7 @@ export const DEFAULT_SETTINGS: ProgramSettings = {
     birthday: 10,
     clockVisit: 10,
   },
+  serviceHoursGoal: null,
   clock: {
     enabled: true,
     siteName: "IGNITE Academy",

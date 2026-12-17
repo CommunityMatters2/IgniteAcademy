@@ -1,7 +1,8 @@
 import "server-only";
-import { and, desc, eq, sql, sum } from "drizzle-orm";
+import { and, asc, desc, eq, sql, sum } from "drizzle-orm";
 import { db } from "@/db";
-import { bucksEvent, bucksSubmission, bucksTask, serviceHour } from "@/db/schema";
+import { bucksEvent, bucksSubmission, bucksTask, profile, serviceEvent, serviceHour } from "@/db/schema";
+import { getSettings } from "@/lib/settings";
 import { currentMonth } from "@/lib/dates";
 
 export type BucksTask = typeof bucksTask.$inferSelect;
@@ -108,3 +109,31 @@ export async function getTaskEarnedCounts() {
     .groupBy(bucksEvent.taskId);
   return new Map(rows.map((r) => [r.taskId, r.n]));
 }
+
+/* ───────────── Community service goal & events ───────────── */
+
+/** A student's hours goal: their own override, else the program-wide goal, else null (no goal). */
+export async function getServiceGoal(userId: string) {
+  const [p, s] = await Promise.all([db.query.profile.findFirst({ where: eq(profile.userId, userId) }), getSettings()]);
+  const custom = p?.serviceHoursGoal ?? null;
+  return { goal: custom ?? s.serviceHoursGoal, custom: custom != null, programGoal: s.serviceHoursGoal };
+}
+
+/** Every student's custom goal (admin tables). */
+export async function getCustomGoals() {
+  const rows = await db
+    .select({ userId: profile.userId, goal: profile.serviceHoursGoal })
+    .from(profile)
+    .where(sql`${profile.serviceHoursGoal} is not null`);
+  return new Map(rows.map((r) => [r.userId, r.goal!]));
+}
+
+export async function getServiceEvents(activeOnly = false) {
+  return db
+    .select()
+    .from(serviceEvent)
+    .where(activeOnly ? eq(serviceEvent.active, true) : undefined)
+    .orderBy(sql`${serviceEvent.date} desc nulls last`, asc(serviceEvent.name));
+}
+
+export type ServiceEvent = typeof serviceEvent.$inferSelect;

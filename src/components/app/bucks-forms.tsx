@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { ActionForm } from "@/components/ui/action-form";
-import { Field, Input, SubmitButton, Textarea } from "@/components/ui/form";
+import { Field, Input, Select, SubmitButton, Textarea } from "@/components/ui/form";
 import { FilePicker } from "@/components/ui/file-picker";
 import { logServiceHoursAction, submitBucksTaskAction } from "@/actions/student";
 
@@ -26,21 +27,53 @@ export function SubmitTaskForm({ taskId, proofRequired }: { taskId: string; proo
   );
 }
 
-export function LogHoursForm({ today }: { today: string }) {
+export type EventOption = { id: string; name: string; date: string | null; defaultHours: number };
+
+export function LogHoursForm({ today, events = [] }: { today: string; events?: EventOption[] }) {
+  const [eventId, setEventId] = useState(events.length ? "" : "other");
+  const ev = events.find((e) => e.id === eventId);
   return (
     <ActionForm action={logServiceHoursAction} className="space-y-4" confetti>
-      <Field label="Where did you volunteer?">
-        <Input name="organization" required maxLength={120} placeholder="e.g. Hope Food Pantry" />
-      </Field>
+      {events.length > 0 && (
+        <Field label="Which event?">
+          <Select name="eventId" required value={eventId} onChange={(e) => setEventId(e.target.value)}>
+            <option value="" disabled>
+              Pick an event
+            </option>
+            {events.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name}
+                {e.date ? ` (${e.date.slice(5).replace("-", "/")})` : ""}
+              </option>
+            ))}
+            <option value="other">Other (somewhere else)</option>
+          </Select>
+        </Field>
+      )}
+      {eventId === "other" && (
+        <Field label="Where did you volunteer?">
+          <Input name="organization" required maxLength={120} placeholder="e.g. Hope Food Pantry" />
+        </Field>
+      )}
       <Field label="What did you do?">
         <Input name="activity" maxLength={200} placeholder="e.g. Packed food boxes" />
       </Field>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3" key={eventId}>
         <Field label="Date">
-          <Input name="date" type="date" required max={today} defaultValue={today} />
+          <Input name="date" type="date" required max={today} defaultValue={ev?.date && ev.date <= today ? ev.date : today} />
         </Field>
         <Field label="Hours" hint="1.5 = an hour and a half">
-          <Input name="hours" type="number" required min={0.25} max={24} step={0.25} inputMode="decimal" placeholder="2" />
+          <Input
+            name="hours"
+            type="number"
+            required
+            min={0.25}
+            max={24}
+            step={0.25}
+            inputMode="decimal"
+            defaultValue={ev?.defaultHours}
+            placeholder="2"
+          />
         </Field>
       </div>
       <div>

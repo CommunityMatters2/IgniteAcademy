@@ -12,7 +12,7 @@ import { TZ, currentMonth, monthLabel, prettyDate, zonedDateTime, zonedToday } f
 import { getLeaderboard, getUserMonthPoints } from "@/lib/leaderboard";
 import { requireStudent } from "@/lib/session";
 import { getClockCardData } from "@/lib/clock";
-import { formatHours, getBucksBalance, getServiceHours } from "@/lib/bucks";
+import { formatHours, getBucksBalance, getServiceGoal, getServiceHours } from "@/lib/bucks";
 import { getSettings } from "@/lib/settings";
 import {
   getAnnouncements,
@@ -31,7 +31,7 @@ export default async function HomePage({ searchParams }: PageProps<"/home">) {
   const { user, profile } = await requireStudent();
   const month = currentMonth();
   const settings = await getSettings();
-  const [clock, eligibility, points, board, badges, streak, nextSession, news, forms, birthdays, sp, bucks, service] = await Promise.all([
+  const [clock, eligibility, points, board, badges, streak, nextSession, news, forms, birthdays, sp, bucks, service, serviceGoal] = await Promise.all([
     getClockCardData(user.id, settings),
     getEligibility(user.id),
     getUserMonthPoints(user.id, month),
@@ -45,6 +45,7 @@ export default async function HomePage({ searchParams }: PageProps<"/home">) {
     searchParams,
     getBucksBalance(user.id),
     getServiceHours(user.id),
+    getServiceGoal(user.id),
   ]);
   const rankIdx = board.findIndex((r) => r.userId === user.id);
   const rank = rankIdx >= 0 ? rankIdx + 1 : null;
@@ -108,7 +109,10 @@ export default async function HomePage({ searchParams }: PageProps<"/home">) {
               {bucks} <span className="text-base font-semibold">CM2 Bucks</span>
             </span>
             <span className="block text-xs text-muted">
-              {formatHours(service.approved)} community service hours · Tap to earn more
+              {serviceGoal.goal != null
+                ? `${formatHours(service.approved)} of ${formatHours(serviceGoal.goal)} community service hours`
+                : `${formatHours(service.approved)} community service hours`}{" "}
+              · Tap to earn more
             </span>
           </span>
           <ArrowUpRight className="size-4 text-muted transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />

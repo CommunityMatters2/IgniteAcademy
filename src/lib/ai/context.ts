@@ -6,7 +6,7 @@ import { getPendingCounts } from "@/lib/admin-data";
 import { STATUS_META, getEligibility, getEligibilityMap } from "@/lib/eligibility";
 import { currentMonth, monthLabel, prettyDate, zonedDateTime, zonedToday } from "@/lib/dates";
 import { getLeaderboard, getUserMonthPoints } from "@/lib/leaderboard";
-import { formatHours, getBucksBalance, getServiceHours } from "@/lib/bucks";
+import { formatHours, getBucksBalance, getServiceGoal, getServiceHours } from "@/lib/bucks";
 import { dueDateFor, dueMonth, prettyDue } from "@/lib/monthly";
 import { shiftMonth } from "@/lib/dates";
 import type { Role } from "@/lib/session";
@@ -28,7 +28,7 @@ export async function personalContext(u: { id: string; name: string; role: Role 
 async function studentContext(u: { id: string; name: string }) {
   const month = currentMonth();
   const p = await db.query.profile.findFirst({ where: eq(profile.userId, u.id) });
-  const [elig, points, board, badges, next, forms, bucks, service] = await Promise.all([
+  const [elig, points, board, badges, next, forms, bucks, service, goal] = await Promise.all([
     getEligibility(u.id),
     getUserMonthPoints(u.id, month),
     getLeaderboard(month, 100),
@@ -37,6 +37,7 @@ async function studentContext(u: { id: string; name: string }) {
     getOpenForms(u.id, p?.cohortId ?? null),
     getBucksBalance(u.id),
     getServiceHours(u.id),
+    getServiceGoal(u.id),
   ]);
   const rank = board.findIndex((r) => r.userId === u.id);
   const checklist = elig.checks.map((c) => `- ${c.label}: ${c.state} — ${c.hint} (page: ${c.href})`).join("\n");
@@ -55,7 +56,7 @@ Checklist:
 ${checklist || "- Nothing required right now."}
 ${checkinLine}
 Points in ${monthLabel(month)}: ${points}${rank >= 0 ? `, rank #${rank + 1}` : ""}. Badges: ${badges}.
-CM2 Bucks: ${bucks}. Community service hours approved: ${formatHours(service.approved)}${service.pending ? ` (${formatHours(service.pending)} waiting for staff)` : ""}.
+CM2 Bucks: ${bucks}. Community service hours approved: ${formatHours(service.approved)}${service.pending ? ` (${formatHours(service.pending)} waiting for staff)` : ""}.${goal.goal != null ? ` Goal: ${formatHours(goal.goal)} hours (${formatHours(Math.max(0, goal.goal - service.approved))} to go).` : " No hours goal set yet."}
 Next tutoring session they signed up for: ${next ? `${next.title}, ${zonedDateTime(next.startsAt, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "none"}.
 Forms to sign: ${forms.open.length ? forms.open.map((f) => f.title).join(", ") : "none"}.`;
 }

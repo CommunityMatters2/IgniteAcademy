@@ -1,7 +1,19 @@
 import "server-only";
 import { asc, count, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { attendanceCheckin, badgeClaim, cohort, helpRequest, invite, profile, reportCard, schoolCheckin, user } from "@/db/schema";
+import {
+  attendanceCheckin,
+  badgeClaim,
+  bucksSubmission,
+  cohort,
+  helpRequest,
+  invite,
+  profile,
+  reportCard,
+  schoolCheckin,
+  serviceHour,
+  user,
+} from "@/db/schema";
 
 export async function getStudents() {
   return db
@@ -28,12 +40,14 @@ export async function getStudents() {
 }
 
 export async function getPendingCounts() {
-  const [[monthly], [cards], [checkins], [claims], [help]] = await Promise.all([
+  const [[monthly], [cards], [checkins], [claims], [help], [bucks], [hours]] = await Promise.all([
     db.select({ n: count() }).from(schoolCheckin).where(eq(schoolCheckin.status, "pending")),
     db.select({ n: count() }).from(reportCard).where(eq(reportCard.status, "pending")),
     db.select({ n: count() }).from(attendanceCheckin).where(eq(attendanceCheckin.status, "pending")),
     db.select({ n: count() }).from(badgeClaim).where(eq(badgeClaim.status, "pending")),
     db.select({ n: count() }).from(helpRequest).where(eq(helpRequest.status, "open")),
+    db.select({ n: count() }).from(bucksSubmission).where(eq(bucksSubmission.status, "pending")),
+    db.select({ n: count() }).from(serviceHour).where(eq(serviceHour.status, "pending")),
   ]);
   return {
     monthly: monthly.n,
@@ -42,7 +56,9 @@ export async function getPendingCounts() {
     checkins: checkins.n,
     claims: claims.n,
     help: help.n,
-    total: monthly.n + cards.n + checkins.n + claims.n,
+    bucks: bucks.n,
+    hours: hours.n,
+    total: monthly.n + cards.n + checkins.n + claims.n + bucks.n + hours.n,
   };
 }
 

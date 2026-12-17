@@ -6,6 +6,7 @@ const PROTECTED = [
   "/school",
   "/help",
   "/awards",
+  "/bucks",
   "/leaderboard",
   "/voice",
   "/forms",

@@ -18,6 +18,8 @@ import {
   Crown,
   Sparkles,
   Flame,
+  HandHeart,
+  Wallet,
 } from "lucide-react";
 import { Sheet, useSheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -37,6 +39,8 @@ const quick = [
   { href: "/school?add=monthly", label: "Monthly school check-in", body: "Attendance, report card & GPA — once a month", icon: CalendarCheck, tone: "bg-info text-white" },
   { href: "/school?add=monthly&step=grades", label: "Upload report card", body: "Up to 6 photos so every class shows", icon: GraduationCap, tone: "bg-brand text-brand-fg" },
   { href: "/school?add=monthly&step=gpa", label: "Upload GPA", body: "A screenshot of your GPA", icon: Medal, tone: "bg-gold text-gold-fg" },
+  { href: "/bucks", label: "Earn CM2 Bucks", body: "Do tasks, send proof, stack Bucks", icon: Wallet, tone: "bg-gold text-gold-fg" },
+  { href: "/bucks?log=1", label: "Log service hours", body: "Volunteered? Add your community service", icon: HandHeart, tone: "bg-brand text-brand-fg" },
   { href: "/awards", label: "Awards & badges", body: "Your trophy case and points", icon: Award, tone: "bg-gold text-gold-fg" },
   { href: "/awards?claim=1", label: "Claim a badge", body: "Got your license? Passed a class? Show us", icon: Sparkles, tone: "bg-gold text-gold-fg" },
   { href: "/voice?add=1", label: "Share an idea", body: "Help shape what IGNITE does next", icon: Lightbulb, tone: "bg-[#c084fc] text-black" },
@@ -97,6 +101,7 @@ const sideGroups = [
       { href: "/feed", label: "Feed", icon: Flame },
       { href: "/clock", label: "My hours", icon: Clock },
       { href: "/school", label: "School", icon: GraduationCap },
+      { href: "/bucks", label: "CM2 Bucks", icon: Wallet },
       { href: "/awards", label: "Awards", icon: Award },
       { href: "/leaderboard", label: "Leaderboard", icon: Crown },
       { href: "/forms", label: "Forms", icon: ClipboardCheck },

@@ -9,6 +9,8 @@ import {
   badge,
   badgeClaim,
   birthdayWish,
+  bucksSubmission,
+  bucksTask,
   clockSession,
   form,
   formResponse,
@@ -19,6 +21,7 @@ import {
   profile,
   schoolCheckin,
   schoolCheckinFile,
+  serviceHour,
   sessionSignup,
   tutorSession,
   user,
@@ -32,6 +35,7 @@ import { CHECKIN_PHOTO_LIMITS, isMonth, monthLabel, NO_GPA, submittableMonths } 
 import { checkLocation, getOpenToday, maybeAwardVisitPoints, visitMinutes } from "@/lib/clock";
 import { getSettings } from "@/lib/settings";
 import { isAssigned } from "@/lib/forms";
+import { getTaskState } from "@/lib/bucks";
 import type { ActionState } from "@/lib/utils";
 
 const str = (v: FormDataEntryValue | null) => (typeof v === "string" ? v.trim() : "");
@@ -408,6 +412,72 @@ export async function claimBadgeAction(_: ActionState, fd: FormData): Promise<Ac
   }
   revalidatePath("/awards");
   return { ok: true, message: "Claim sent! Staff will review it soon. ⭐" };
+}
+
+/* ───────────────────────── CM2 Bucks & service hours ───────────────────────── */
+
+export async function submitBucksTaskAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireStudent();
+  try {
+    const t = await db.query.bucksTask.findFirst({ where: eq(bucksTask.id, str(fd.get("taskId"))) });
+    if (!t || !t.active) return { error: "That task isn't live right now." };
+    const state = await getTaskState(me.id, t);
+    if (state === "pending") return { error: "You already sent this one. Staff will review it soon." };
+    if (state === "done") return { error: "You already earned this task. Nice!" };
+    if (state === "next_month") return { error: "You earned this one this month. Try again next month!" };
+    const file = validateUpload(fd.get("proof") as File | null, { required: t.proofRequired });
+    const saved = file ? await saveFile(file, `u/${me.id}/bucks`) : null;
+    await db.insert(bucksSubmission).values({
+      userId: me.id,
+      taskId: t.id,
+      proofKey: saved?.key,
+      contentType: saved?.contentType,
+      note: opt(fd.get("note"))?.slice(0, 500),
+    });
+  } catch (err) {
+    return fail(err);
+  }
+  revalidatePath("/bucks");
+  return { ok: true, message: "Sent! Staff will check it and add your CM2 Bucks. 💵" };
+}
+
+const hoursSchema = z.object({
+  organization: z.string().min(2, "Where did you volunteer?").max(120),
+  activity: z.string().max(200).nullable(),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Pick the date you volunteered.")
+    .refine((d) => d <= zonedToday().iso, "That date is in the future."),
+  hours: z.coerce
+    .number({ message: "Enter the number of hours." })
+    .positive("Enter the number of hours.")
+    .max(24, "That's more than one day. Log each day separately.")
+    .refine((h) => Number.isInteger(h * 4), "Use quarter hours, like 1.5 or 2.25."),
+});
+
+export async function logServiceHoursAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireStudent();
+  try {
+    const v = hoursSchema.parse({
+      organization: str(fd.get("organization")),
+      activity: opt(fd.get("activity")),
+      date: str(fd.get("date")),
+      hours: str(fd.get("hours")),
+    });
+    const file = validateUpload(fd.get("proof") as File | null, { required: false });
+    const saved = file ? await saveFile(file, `u/${me.id}/service`) : null;
+    await db.insert(serviceHour).values({
+      userId: me.id,
+      ...v,
+      proofKey: saved?.key,
+      contentType: saved?.contentType,
+      note: opt(fd.get("note"))?.slice(0, 500),
+    });
+  } catch (err) {
+    return fail(err);
+  }
+  revalidatePath("/bucks");
+  return { ok: true, message: "Hours sent! They count once staff approve them. 🌱" };
 }
 
 /* ───────────────────────── Voice ───────────────────────── */

@@ -12,6 +12,8 @@ import {
   formatHours,
   getBucksBalance,
   getBucksHistory,
+  getServiceEvents,
+  getServiceGoal,
   getServiceHours,
   getTaskStates,
   type BucksTask,
@@ -62,7 +64,7 @@ function TaskCard({ t, state }: { t: BucksTask; state: TaskState }) {
 export default async function BucksPage({ searchParams }: PageProps<"/bucks">) {
   const { user } = await requireStudent();
   const tasks = await db.select().from(bucksTask).where(eq(bucksTask.active, true)).orderBy(asc(bucksTask.sortOrder), asc(bucksTask.createdAt));
-  const [sp, states, balance, hours, entries, history, submissions] = await Promise.all([
+  const [sp, states, balance, hours, entries, history, submissions, goalInfo, events] = await Promise.all([
     searchParams,
     getTaskStates(user.id, tasks),
     getBucksBalance(user.id),
@@ -75,7 +77,12 @@ export default async function BucksPage({ searchParams }: PageProps<"/bucks">) {
       with: { task: true },
       limit: 5,
     }),
+    getServiceGoal(user.id),
+    getServiceEvents(true),
   ]);
+  const goal = goalInfo.goal;
+  const toGo = goal != null ? Math.max(0, goal - hours.approved) : null;
+  const pct = goal ? Math.min(100, Math.round((hours.approved / goal) * 100)) : 0;
   const today = zonedToday().iso;
   const ready = tasks.filter((t) => states.get(t.id) === "available");
   const order: Record<TaskState, number> = { available: 0, pending: 1, next_month: 2, done: 3 };
@@ -95,7 +102,7 @@ export default async function BucksPage({ searchParams }: PageProps<"/bucks">) {
         </Button>
       }
     >
-      <LogHoursForm today={today} />
+      <LogHoursForm today={today} events={events.map((e) => ({ id: e.id, name: e.name, date: e.date, defaultHours: e.defaultHours }))} />
     </Sheet>
   );
 
@@ -111,7 +118,10 @@ export default async function BucksPage({ searchParams }: PageProps<"/bucks">) {
         </Card>
         <a href="#service" className="rounded-3xl border border-border bg-surface p-4 text-center">
           <HandHeart className="mx-auto size-5 text-brand" />
-          <p className="mt-1 font-display text-2xl font-bold tabular-nums">{formatHours(hours.approved)}</p>
+          <p className="mt-1 font-display text-2xl font-bold tabular-nums">
+            {formatHours(hours.approved)}
+            {goal != null && <span className="text-base text-muted">/{formatHours(goal)}</span>}
+          </p>
           <p className="text-[11px] text-muted">service hours</p>
         </a>
         <Card className="p-4 text-center">
@@ -158,14 +168,30 @@ export default async function BucksPage({ searchParams }: PageProps<"/bucks">) {
       <SectionTitle id="service" action={logHours}>
         Community service
       </SectionTitle>
-      <Card className="mb-3 flex items-center gap-4 p-4">
-        <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-brand-soft text-2xl">🌱</span>
-        <div className="flex-1">
-          <p className="font-display text-2xl font-bold tabular-nums">
-            {formatHours(hours.approved)} <span className="text-base font-semibold text-muted">hours approved</span>
-          </p>
-          {hours.pending > 0 && <p className="text-xs text-muted">{formatHours(hours.pending)} more hours waiting for staff</p>}
+      <Card className="mb-3 p-4">
+        <div className="flex items-center gap-4">
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-brand-soft text-2xl">🌱</span>
+          <div className="flex-1">
+            <p className="font-display text-2xl font-bold tabular-nums">
+              {formatHours(hours.approved)}
+              {goal != null && <span className="text-muted"> / {formatHours(goal)}</span>}{" "}
+              <span className="text-base font-semibold text-muted">hours</span>
+            </p>
+            <p className="text-xs text-muted">
+              {goal == null
+                ? "Community service hours approved"
+                : toGo === 0
+                  ? "Goal reached! Amazing work. 🎉"
+                  : `${formatHours(toGo!)} more hour${toGo === 1 ? "" : "s"} to reach your goal`}
+              {hours.pending > 0 ? ` · ${formatHours(hours.pending)} waiting for staff` : ""}
+            </p>
+          </div>
         </div>
+        {goal != null && (
+          <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+            <div className="h-full rounded-full bg-brand transition-all" style={{ width: `${pct}%` }} />
+          </div>
+        )}
       </Card>
       {entries.length ? (
         <div className="space-y-2">

@@ -50,6 +50,13 @@
       "when": 1797537836611,
       "tag": "0006_cm2_bucks",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797541045357,
+      "tag": "0007_service_events_goals",
+      "breakpoints": true
     }
   ]
 }

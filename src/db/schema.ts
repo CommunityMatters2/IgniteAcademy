@@ -130,6 +130,8 @@ export const profile = pgTable("profile", {
   eligibilityNote: text("eligibility_note"),
   /** Set by staff. GED / out-of-school students skip all school requirements (uploads, counselor). */
   schoolStatus: text("school_status").$type<SchoolStatus>().notNull().default("in_school"),
+  /** Per-student community service hours goal. Null = use the program-wide goal in settings. */
+  serviceHoursGoal: numeric("service_hours_goal", { precision: 6, scale: 2, mode: "number" }),
   onboardedAt: timestamp("onboarded_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -493,6 +495,19 @@ export const bucksEvent = pgTable(
   (t) => [index("bucks_event_user_idx").on(t.userId)],
 );
 
+/** A community service event or opportunity (e.g. "First Friday", "CropWalk") staff manage. */
+export const serviceEvent = pgTable("service_event", {
+  id: id(),
+  name: text("name").notNull(),
+  /** Null when staff haven't set the date yet. */
+  date: date("date"),
+  /** Hours pre-filled when recording the event for students. */
+  defaultHours: numeric("default_hours", { precision: 5, scale: 2, mode: "number" }).notNull().default(2),
+  /** Students can pick it when logging hours. */
+  active: boolean("active").notNull().default(true),
+  createdAt: createdAt(),
+});
+
 export const serviceHour = pgTable(
   "service_hour",
   {
@@ -502,6 +517,7 @@ export const serviceHour = pgTable(
       .references(() => user.id, { onDelete: "cascade" }),
     organization: text("organization").notNull(),
     activity: text("activity"),
+    eventId: text("event_id").references(() => serviceEvent.id, { onDelete: "set null" }),
     date: date("date").notNull(),
     hours: numeric("hours", { precision: 5, scale: 2, mode: "number" }).notNull(),
     proofKey: text("proof_key"),
@@ -820,4 +836,9 @@ export const bucksSubmissionRelations = relations(bucksSubmission, ({ one }) => 
 
 export const serviceHourRelations = relations(serviceHour, ({ one }) => ({
   user: one(user, { fields: [serviceHour.userId], references: [user.id] }),
+  event: one(serviceEvent, { fields: [serviceHour.eventId], references: [serviceEvent.id] }),
+}));
+
+export const serviceEventRelations = relations(serviceEvent, ({ many }) => ({
+  hours: many(serviceHour),
 }));

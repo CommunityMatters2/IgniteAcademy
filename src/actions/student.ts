@@ -21,6 +21,7 @@ import {
   profile,
   schoolCheckin,
   schoolCheckinFile,
+  serviceEvent,
   serviceHour,
   sessionSignup,
   tutorSession,
@@ -458,8 +459,11 @@ const hoursSchema = z.object({
 export async function logServiceHoursAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const { user: me } = await requireStudent();
   try {
+    const eventId = str(fd.get("eventId"));
+    const ev = eventId && eventId !== "other" ? await db.query.serviceEvent.findFirst({ where: eq(serviceEvent.id, eventId) }) : null;
+    if (eventId && eventId !== "other" && !ev?.active) return { error: "Pick an event from the list, or choose “Other”." };
     const v = hoursSchema.parse({
-      organization: str(fd.get("organization")),
+      organization: ev?.name ?? str(fd.get("organization")),
       activity: opt(fd.get("activity")),
       date: str(fd.get("date")),
       hours: str(fd.get("hours")),
@@ -469,6 +473,7 @@ export async function logServiceHoursAction(_: ActionState, fd: FormData): Promi
     await db.insert(serviceHour).values({
       userId: me.id,
       ...v,
+      eventId: ev?.id ?? null,
       proofKey: saved?.key,
       contentType: saved?.contentType,
       note: opt(fd.get("note"))?.slice(0, 500),

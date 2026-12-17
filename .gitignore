@@ -45,3 +45,6 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# Student data files: never commit or serve
+/private-data/

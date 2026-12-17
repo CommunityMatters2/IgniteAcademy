@@ -1,15 +1,27 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { asc, desc } from "drizzle-orm";
-import { Gift, HandHeart, Pencil, Plus, Send } from "lucide-react";
-import { AddHoursForm, AdjustBucksForm, GiveTaskForm, LiveToggle, TaskForm } from "@/components/admin/bucks-forms";
+import { CalendarPlus, Gift, HandHeart, Pencil, Plus, Send, Trash2 } from "lucide-react";
+import {
+  AddHoursForm,
+  AdjustBucksForm,
+  DeleteForm,
+  EditHourForm,
+  EventForm,
+  GiveTaskForm,
+  LiveToggle,
+  ProgramGoalForm,
+  RecordEventHoursForm,
+  TaskForm,
+} from "@/components/admin/bucks-forms";
 import { Button } from "@/components/ui/button";
 import { Card, EmptyState, PageHeader, Pill, reviewLabel, reviewTone } from "@/components/ui/primitives";
 import { Sheet } from "@/components/ui/sheet";
 import { db } from "@/db";
 import { bucksTask, serviceHour } from "@/db/schema";
 import { getCohorts, getPendingCounts, getPickableStudents } from "@/lib/admin-data";
-import { REPEAT_LABEL, formatHours, getAllBalances, getTaskEarnedCounts } from "@/lib/bucks";
+import { REPEAT_LABEL, formatHours, getAllBalances, getCustomGoals, getServiceEvents, getTaskEarnedCounts } from "@/lib/bucks";
+import { getSettings } from "@/lib/settings";
 import { prettyDate, zonedToday } from "@/lib/dates";
 import { requireAdmin } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -70,7 +82,7 @@ export default async function BucksAdmin({ searchParams }: PageProps<"/admin/buc
       </div>
 
       {tab === "tasks" && <Tasks students={students} cohorts={cohorts} />}
-      {tab === "hours" && <Hours />}
+      {tab === "hours" && <Hours students={students} cohorts={cohorts} today={today} />}
       {tab === "balances" && <Balances students={students} />}
     </div>
   );
@@ -147,36 +159,155 @@ async function Tasks({
   );
 }
 
-async function Hours() {
-  const rows = await db.query.serviceHour.findMany({
-    orderBy: [desc(serviceHour.date), desc(serviceHour.createdAt)],
-    with: { user: true },
-    limit: 100,
-  });
-  if (!rows.length) return <EmptyState icon="🌱" title="No service hours yet" body="Students log hours from their CM2 Bucks page, or you can add them." />;
+type Students = Awaited<ReturnType<typeof getPickableStudents>>;
+
+async function Hours({ students, cohorts, today }: { students: Students; cohorts: { id: string; name: string }[]; today: string }) {
+  const [settings, events, balances, customGoals, rows] = await Promise.all([
+    getSettings(),
+    getServiceEvents(),
+    getAllBalances(),
+    getCustomGoals(),
+    db.query.serviceHour.findMany({
+      orderBy: [desc(serviceHour.date), desc(serviceHour.createdAt)],
+      with: { user: true },
+      limit: 300,
+    }),
+  ]);
+  const programGoal = settings.serviceHoursGoal;
+  const eventRows = events.map((e) => ({ id: e.id, name: e.name, date: e.date, defaultHours: e.defaultHours, active: e.active }));
+  const eventOptions = events.map((e) => ({ id: e.id, name: e.name }));
+  const perEvent = new Map<string, { students: number; hours: number }>();
+  for (const r of rows) {
+    if (!r.eventId || r.status !== "approved") continue;
+    const cur = perEvent.get(r.eventId) ?? { students: 0, hours: 0 };
+    perEvent.set(r.eventId, { students: cur.students + 1, hours: cur.hours + r.hours });
+  }
+  const table = students
+    .map((s) => {
+      const done = balances.hours.get(s.id) ?? 0;
+      const goal = customGoals.get(s.id) ?? programGoal;
+      return { ...s, done, goal, custom: customGoals.has(s.id), toGo: goal != null ? Math.max(0, goal - done) : null };
+    })
+    .sort((a, b) => b.done - a.done || a.name.localeCompare(b.name));
+  const total = table.reduce((n, s) => n + s.done, 0);
+
   return (
-    <Card className="divide-y divide-border p-0">
-      {rows.map((h) => (
-        <div key={h.id} className="flex items-center gap-3 px-4 py-3">
-          <div className="min-w-0 flex-1">
-            <Link href={`/admin/users/${h.userId}`} className="block truncate text-sm font-semibold hover:underline">
-              {h.user.name}
-            </Link>
-            <p className="truncate text-xs text-muted">
-              {h.organization}
-              {h.activity ? ` · ${h.activity}` : ""} · {prettyDate(h.date, "MMM d, yyyy")}
-              {h.createdBy ? " · added by staff" : ""}
-            </p>
+    <div className="space-y-8">
+      <Card className="space-y-2">
+        <p className="font-semibold">Hours goal</p>
+        <p className="text-sm text-muted">
+          Students see their hours toward this goal on their account. You can give a student a different goal from their profile.
+        </p>
+        <ProgramGoalForm goal={programGoal} />
+      </Card>
+
+      <section>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-lg font-semibold">Events ({events.length})</h2>
+          <div className="flex gap-2">
+            <Sheet title="Record hours for an event" description="Check off everyone who helped." trigger={<Button size="sm" variant="gold"><CalendarPlus /> Record hours</Button>}>
+              <RecordEventHoursForm events={eventRows} students={students} cohorts={cohorts} today={today} />
+            </Sheet>
+            <Sheet title="New event" trigger={<Button size="sm"><Plus /> New event</Button>}>
+              <EventForm />
+            </Sheet>
           </div>
-          <span className="font-semibold tabular-nums">{formatHours(h.hours)} h</span>
-          <Pill tone={reviewTone(h.status)}>{reviewLabel(h.status)}</Pill>
         </div>
-      ))}
-    </Card>
+        {events.length ? (
+          <Card className="divide-y divide-border p-0">
+            {events.map((e) => {
+              const st = perEvent.get(e.id);
+              return (
+                <div key={e.id} className="flex items-center gap-3 px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold">{e.name}</p>
+                    <p className="text-xs text-muted">
+                      {e.date ? prettyDate(e.date, "EEE, MMM d, yyyy") : <span className="text-gold">Date not set</span>} · {st?.students ?? 0} student
+                      {st?.students === 1 ? "" : "s"} · {formatHours(st?.hours ?? 0)} hrs
+                    </p>
+                  </div>
+                  {!e.active && <Pill>Hidden</Pill>}
+                  <Sheet title={`Record hours: ${e.name}`} trigger={<Button size="icon-sm" variant="ghost" aria-label="Record hours"><CalendarPlus /></Button>}>
+                    <RecordEventHoursForm events={eventRows} students={students} cohorts={cohorts} defaultEventId={e.id} today={today} />
+                  </Sheet>
+                  <Sheet title="Edit event" trigger={<Button size="icon-sm" variant="ghost" aria-label="Edit event"><Pencil /></Button>}>
+                    <EventForm e={eventRows.find((x) => x.id === e.id)} />
+                  </Sheet>
+                  <Sheet title={`Delete “${e.name}”?`} trigger={<Button size="icon-sm" variant="danger-ghost" aria-label="Delete event"><Trash2 /></Button>}>
+                    <DeleteForm kind="event" id={e.id} label="The event is removed from the list. Hours students already have for it are kept." />
+                  </Sheet>
+                </div>
+              );
+            })}
+          </Card>
+        ) : (
+          <EmptyState icon="📅" title="No events yet" body="Add events like First Friday or CropWalk, then record hours for everyone who came." />
+        )}
+      </section>
+
+      <section>
+        <h2 className="mb-3 font-display text-lg font-semibold">
+          Students · {formatHours(total)} total hours
+        </h2>
+        <Card className="divide-y divide-border p-0">
+          <div className="flex items-center gap-3 px-4 py-2 text-xs font-semibold text-muted uppercase">
+            <span className="flex-1">Student</span>
+            <span className="w-16 text-right">Done</span>
+            <span className="w-16 text-right">Goal</span>
+            <span className="w-16 text-right">To go</span>
+          </div>
+          {table.map((s) => (
+            <Link key={s.id} href={`/admin/users/${s.id}#service`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-surface-2">
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold">{s.name}</span>
+              <span className="w-16 text-right font-semibold tabular-nums">{formatHours(s.done)}</span>
+              <span className="w-16 text-right tabular-nums text-muted">
+                {s.goal != null ? formatHours(s.goal) : "—"}
+                {s.custom && <span title="Custom goal">*</span>}
+              </span>
+              <span className={cn("w-16 text-right tabular-nums", s.toGo === 0 ? "font-semibold text-brand" : "")}>
+                {s.toGo == null ? "—" : s.toGo === 0 ? "✓" : formatHours(s.toGo)}
+              </span>
+            </Link>
+          ))}
+        </Card>
+        <p className="mt-2 text-xs text-muted">* custom goal for that student. Only approved hours count.</p>
+      </section>
+
+      <section>
+        <h2 className="mb-3 font-display text-lg font-semibold">All entries</h2>
+        {rows.length ? (
+          <Card className="divide-y divide-border p-0">
+            {rows.map((h) => (
+              <div key={h.id} className="flex items-center gap-2 px-4 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <Link href={`/admin/users/${h.userId}#service`} className="block truncate text-sm font-semibold hover:underline">
+                    {h.user.name}
+                  </Link>
+                  <p className="truncate text-xs text-muted">
+                    {h.organization}
+                    {h.activity ? ` · ${h.activity}` : ""} · {prettyDate(h.date, "MMM d, yyyy")}
+                  </p>
+                </div>
+                <span className="font-semibold tabular-nums">{formatHours(h.hours)}h</span>
+                {h.status !== "approved" && <Pill tone={reviewTone(h.status)}>{reviewLabel(h.status)}</Pill>}
+                <Sheet title={`Edit hours: ${h.user.name}`} trigger={<Button size="icon-sm" variant="ghost" aria-label="Edit entry"><Pencil /></Button>}>
+                  <EditHourForm h={h} events={eventOptions} />
+                </Sheet>
+                <Sheet title="Delete this entry?" trigger={<Button size="icon-sm" variant="danger-ghost" aria-label="Delete entry"><Trash2 /></Button>}>
+                  <DeleteForm kind="hour" id={h.id} label={`${formatHours(h.hours)} hours for ${h.user.name} at ${h.organization} on ${prettyDate(h.date, "MMM d, yyyy")}.`} />
+                </Sheet>
+              </div>
+            ))}
+          </Card>
+        ) : (
+          <EmptyState icon="🌱" title="No service hours yet" />
+        )}
+      </section>
+    </div>
   );
 }
 
-async function Balances({ students }: { students: Awaited<ReturnType<typeof getPickableStudents>> }) {
+async function Balances({ students }: { students: Students }) {
   const { bucks, hours } = await getAllBalances();
   const rows = [...students].sort((a, b) => (bucks.get(b.id) ?? 0) - (bucks.get(a.id) ?? 0) || a.name.localeCompare(b.name));
   if (!rows.length) return <EmptyState icon="👥" title="No students yet" />;

@@ -8,9 +8,16 @@ import { cn } from "@/lib/utils";
 import {
   addServiceHoursAction,
   adjustBucksAction,
+  deleteServiceEventAction,
+  deleteServiceHourAction,
   giveTaskToStudentsAction,
+  recordEventHoursAction,
   saveBucksTaskAction,
+  saveServiceEventAction,
+  saveServiceGoalAction,
+  setStudentServiceGoalAction,
   toggleBucksTaskAction,
+  updateServiceHourAction,
 } from "@/actions/admin";
 
 type Task = {
@@ -212,6 +219,183 @@ export function AddHoursForm({ students = [], userId, today }: { students?: { id
       </div>
       <p className="text-xs text-muted">Hours you add are approved right away.</p>
       <SubmitButton block>Add hours 🌱</SubmitButton>
+    </AdminForm>
+  );
+}
+
+/* ───────────── Service events, entries & goals ───────────── */
+
+type EventRow = { id: string; name: string; date: string | null; defaultHours: number; active: boolean };
+
+export function EventForm({ e }: { e?: EventRow }) {
+  return (
+    <AdminForm action={saveServiceEventAction} className="space-y-4" resetOnSuccess={!e}>
+      {e && <input type="hidden" name="id" value={e.id} />}
+      <Field label="Event name">
+        <Input name="name" required maxLength={120} defaultValue={e?.name} placeholder="First Friday 01/2027" />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Date" hint="Leave blank if not set yet">
+          <Input name="date" type="date" defaultValue={e?.date ?? ""} />
+        </Field>
+        <Field label="Usual hours">
+          <Input name="defaultHours" type="number" min={0.25} max={24} step={0.25} required defaultValue={e?.defaultHours ?? 2} />
+        </Field>
+      </div>
+      <Switch
+        name="active"
+        defaultChecked={e?.active ?? true}
+        label="Students can pick it"
+        description="Shows in the event list when students log hours."
+      />
+      {e && <p className="text-xs text-muted">Changing the name or date also updates hours already recorded for this event.</p>}
+      <SubmitButton block>Save event</SubmitButton>
+    </AdminForm>
+  );
+}
+
+export function DeleteForm({
+  kind,
+  id,
+  label,
+}: {
+  kind: "event" | "hour";
+  id: string;
+  label: string;
+}) {
+  return (
+    <AdminForm action={kind === "event" ? deleteServiceEventAction : deleteServiceHourAction} className="space-y-3">
+      <input type="hidden" name="id" value={id} />
+      <p className="text-sm text-muted">{label}</p>
+      <SubmitButton block variant="danger" pendingText="Deleting…">
+        Yes, delete
+      </SubmitButton>
+    </AdminForm>
+  );
+}
+
+export function RecordEventHoursForm({
+  events,
+  students,
+  cohorts,
+  defaultEventId,
+  today,
+}: {
+  events: EventRow[];
+  students: PickStudent[];
+  cohorts: { id: string; name: string }[];
+  defaultEventId?: string;
+  today: string;
+}) {
+  const [picked, setPicked] = useState<string[]>([]);
+  const [eventId, setEventId] = useState(defaultEventId ?? "");
+  const ev = events.find((e) => e.id === eventId);
+  return (
+    <AdminForm action={recordEventHoursAction} className="space-y-4" resetOnSuccess>
+      <Field label="Event">
+        <Select name="eventId" required value={eventId} onChange={(e) => setEventId(e.target.value)}>
+          <option value="" disabled>
+            Pick an event
+          </option>
+          {events.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <div className="grid grid-cols-2 gap-3" key={eventId}>
+        <Field label="Hours each">
+          <Input name="hours" type="number" min={0.25} max={24} step={0.25} required defaultValue={ev?.defaultHours ?? 2} />
+        </Field>
+        <Field label="Date">
+          <Input name="date" type="date" required max={today} defaultValue={ev?.date ?? today} />
+        </Field>
+      </div>
+      <StudentPicker name="userIds" students={students} cohorts={cohorts} selected={picked} onChange={setPicked} />
+      <p className="text-xs text-muted">Students who already have hours for this event are skipped. The hours are approved right away.</p>
+      <SubmitButton block disabled={!picked.length}>
+        Add hours for {picked.length || "…"} student{picked.length === 1 ? "" : "s"} 🌱
+      </SubmitButton>
+    </AdminForm>
+  );
+}
+
+export type HourRow = {
+  id: string;
+  organization: string;
+  activity: string | null;
+  eventId: string | null;
+  date: string;
+  hours: number;
+  status: "pending" | "approved" | "rejected";
+};
+
+export function EditHourForm({ h, events }: { h: HourRow; events: { id: string; name: string }[] }) {
+  const [eventId, setEventId] = useState(h.eventId ?? "");
+  return (
+    <AdminForm action={updateServiceHourAction} className="space-y-4">
+      <input type="hidden" name="id" value={h.id} />
+      <Field label="Event">
+        <Select name="eventId" value={eventId} onChange={(e) => setEventId(e.target.value)}>
+          <option value="">Other (type below)</option>
+          {events.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {!eventId && (
+        <Field label="Where">
+          <Input name="organization" required maxLength={120} defaultValue={h.organization} />
+        </Field>
+      )}
+      <Field label="Activity (optional)">
+        <Input name="activity" maxLength={200} defaultValue={h.activity ?? ""} />
+      </Field>
+      <div className="grid grid-cols-3 gap-3">
+        <Field label="Date">
+          <Input name="date" type="date" required defaultValue={h.date} />
+        </Field>
+        <Field label="Hours">
+          <Input name="hours" type="number" min={0.25} max={24} step={0.25} required defaultValue={h.hours} />
+        </Field>
+        <Field label="Status">
+          <Select name="status" defaultValue={h.status}>
+            <option value="approved">Approved</option>
+            <option value="pending">In review</option>
+            <option value="rejected">Needs redo</option>
+          </Select>
+        </Field>
+      </div>
+      <SubmitButton block>Save changes</SubmitButton>
+    </AdminForm>
+  );
+}
+
+export function ProgramGoalForm({ goal }: { goal: number | null }) {
+  return (
+    <AdminForm action={saveServiceGoalAction} className="flex items-end gap-2">
+      <Field label="Hours every student needs" hint="Leave blank for no goal." className="flex-1">
+        <Input name="goal" type="number" min={1} max={500} step={0.25} defaultValue={goal ?? ""} placeholder="No goal yet" />
+      </Field>
+      <SubmitButton className="mb-[22px]">Save goal</SubmitButton>
+    </AdminForm>
+  );
+}
+
+export function StudentGoalForm({ userId, goal, programGoal }: { userId: string; goal: number | null; programGoal: number | null }) {
+  return (
+    <AdminForm action={setStudentServiceGoalAction} className="space-y-4">
+      <input type="hidden" name="userId" value={userId} />
+      <Field
+        label="Custom hours goal for this student"
+        hint={`Leave blank to use the program goal (${programGoal != null ? `${programGoal} hours` : "not set"}).`}
+      >
+        <Input name="goal" type="number" min={1} max={500} step={0.25} defaultValue={goal ?? ""} placeholder={programGoal != null ? String(programGoal) : "No goal"} />
+      </Field>
+      <SubmitButton block>Save goal</SubmitButton>
     </AdminForm>
   );
 }

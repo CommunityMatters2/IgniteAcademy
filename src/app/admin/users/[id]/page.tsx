@@ -6,6 +6,7 @@ import { ArrowLeft, BellRing, ChevronDown, Eye, FileText, KeyRound, Mail, Pause,
 import { AdminForm } from "@/components/admin/admin-forms";
 import { PhotoGallery } from "@/components/admin/photo-gallery";
 import { StudentClockSummary } from "@/components/admin/student-clock";
+import { StudentBucksCard } from "@/components/admin/student-bucks";
 import { EligibilityCard } from "@/components/app/eligibility-card";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -610,6 +611,8 @@ export default async function UserDetail({ params }: PageProps<"/admin/users/[id
               </div>
             </Card>
           )}
+
+          {isStudent && <StudentBucksCard userId={u.id} today={today} />}
 
           {badges.length > 0 && (
             <Card>

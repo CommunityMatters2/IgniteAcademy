@@ -8,8 +8,16 @@ import { PhotoGallery } from "@/components/admin/photo-gallery";
 import { Avatar } from "@/components/ui/avatar";
 import { Card, EmptyState, PageHeader, Pill } from "@/components/ui/primitives";
 import { db } from "@/db";
-import { attendanceCheckin, badgeClaim, reportCard, schoolCheckin } from "@/db/schema";
-import { reviewCheckinAction, reviewClaimAction, reviewMonthlyCheckinAction, reviewReportCardAction } from "@/actions/admin";
+import { attendanceCheckin, badgeClaim, bucksSubmission, reportCard, schoolCheckin, serviceHour } from "@/db/schema";
+import {
+  reviewBucksSubmissionAction,
+  reviewCheckinAction,
+  reviewClaimAction,
+  reviewMonthlyCheckinAction,
+  reviewReportCardAction,
+  reviewServiceHoursAction,
+} from "@/actions/admin";
+import { formatHours, getAllBalances } from "@/lib/bucks";
 import { getPendingCounts } from "@/lib/admin-data";
 import { monthLabel, prettyDate } from "@/lib/dates";
 import { NO_GPA } from "@/lib/monthly";
@@ -21,6 +29,8 @@ export const metadata: Metadata = { title: "Review queue" };
 
 const TABS = [
   { key: "monthly", label: "Monthly check-ins" },
+  { key: "bucks", label: "CM2 Bucks tasks" },
+  { key: "hours", label: "Service hours" },
   { key: "claims", label: "Badge claims" },
   // Retired uploads: the tabs only show while something from before the monthly check-in is still waiting.
   { key: "cards", label: "Old report cards" },
@@ -44,7 +54,14 @@ export default async function ReviewsPage({ searchParams }: PageProps<"/admin/re
   const sp = await searchParams;
   const tab = TABS.some((t) => t.key === sp.tab) ? (sp.tab as (typeof TABS)[number]["key"]) : "monthly";
   const counts = await getPendingCounts();
-  const countFor = { monthly: counts.monthly, cards: counts.cards, checkins: counts.checkins, claims: counts.claims };
+  const countFor = {
+    monthly: counts.monthly,
+    cards: counts.cards,
+    checkins: counts.checkins,
+    claims: counts.claims,
+    bucks: counts.bucks,
+    hours: counts.hours,
+  };
   const tabs = TABS.filter((t) => (t.key !== "cards" && t.key !== "checkins") || countFor[t.key] > 0 || tab === t.key);
 
   return (
@@ -71,6 +88,8 @@ export default async function ReviewsPage({ searchParams }: PageProps<"/admin/re
       {tab === "cards" && <ReportCards />}
       {tab === "checkins" && <Checkins />}
       {tab === "claims" && <Claims />}
+      {tab === "bucks" && <BucksSubmissions />}
+      {tab === "hours" && <ServiceHours />}
     </div>
   );
 }
@@ -313,5 +332,94 @@ async function Claims() {
         </Card>
       ))}
     </div>
+  );
+}
+
+async function BucksSubmissions() {
+  const [items, balances] = await Promise.all([
+    db.query.bucksSubmission.findMany({
+      where: eq(bucksSubmission.status, "pending"),
+      orderBy: asc(bucksSubmission.createdAt),
+      with: { user: { with: { profile: true } }, task: true },
+    }),
+    getAllBalances(),
+  ]);
+  if (!items.length) return <EmptyState icon="✨" title="No CM2 Bucks tasks waiting" />;
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      {items.map((c) => (
+        <Card key={c.id} className="space-y-3">
+          <Student
+            id={c.userId}
+            name={c.user.name}
+            avatarKey={c.user.profile?.avatarKey}
+            sub={`Sent ${prettyDate(c.createdAt, "MMM d")} · ${balances.bucks.get(c.userId) ?? 0} Bucks · ${formatHours(balances.hours.get(c.userId) ?? 0)} service hrs`}
+          />
+          <div className="flex items-center gap-3 rounded-2xl bg-gold-soft p-3">
+            <span className="text-3xl">{c.task.emoji}</span>
+            <span>
+              <span className="block font-semibold">{c.task.title}</span>
+              <span className="block text-xs text-muted">
+                +{c.task.bucks} CM2 Bucks{c.task.points ? ` · +${c.task.points} pts` : ""}
+                {c.task.description ? ` · ${c.task.description}` : ""}
+              </span>
+            </span>
+          </div>
+          {c.proofKey ? <FilePreview fileKey={c.proofKey} contentType={c.contentType} /> : <p className="text-xs text-muted">No photo sent.</p>}
+          {c.note && <p className="rounded-2xl bg-surface-2 px-3 py-2 text-sm">“{c.note}”</p>}
+          <ReviewActions action={reviewBucksSubmissionAction} id={c.id} />
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+async function ServiceHours() {
+  const items = await db.query.serviceHour.findMany({
+    where: eq(serviceHour.status, "pending"),
+    orderBy: asc(serviceHour.createdAt),
+    with: { user: { with: { profile: true } } },
+  });
+  if (!items.length) return <EmptyState icon="✨" title="No service hours waiting" />;
+  return (
+    <>
+      <p className="mb-4 rounded-2xl bg-info-soft px-4 py-3 text-sm">
+        Check the proof or call the organization if you need to. You can fix the number of hours before you approve.
+      </p>
+      <div className="grid gap-4 md:grid-cols-2">
+        {items.map((h) => (
+          <Card key={h.id} className="space-y-3">
+            <Student id={h.userId} name={h.user.name} avatarKey={h.user.profile?.avatarKey} sub={`Sent ${prettyDate(h.createdAt, "MMM d")}`} />
+            <div className="rounded-2xl bg-brand-soft p-3">
+              <p className="font-semibold">🌱 {h.organization}</p>
+              <p className="text-xs text-muted">
+                {h.activity ? `${h.activity} · ` : ""}
+                {prettyDate(h.date, "EEE, MMM d, yyyy")} · {formatHours(h.hours)} hours
+              </p>
+            </div>
+            {h.proofKey ? <FilePreview fileKey={h.proofKey} contentType={h.contentType} /> : <p className="text-xs text-muted">No proof attached.</p>}
+            {h.note && <p className="rounded-2xl bg-surface-2 px-3 py-2 text-sm">“{h.note}”</p>}
+            <ReviewActions
+              action={reviewServiceHoursAction}
+              id={h.id}
+              extra={
+                <label className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-muted">Hours to approve</span>
+                  <input
+                    name="hours"
+                    type="number"
+                    min={0.25}
+                    max={24}
+                    step={0.25}
+                    defaultValue={h.hours}
+                    className="h-9 w-24 rounded-xl border border-border bg-surface-2 px-2 text-sm"
+                  />
+                </label>
+              }
+            />
+          </Card>
+        ))}
+      </div>
+    </>
   );
 }

@@ -43,6 +43,13 @@
       "when": 1797365061619,
       "tag": "0005_monthly_school_checkin",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797537836611,
+      "tag": "0006_cm2_bucks",
+      "breakpoints": true
     }
   ]
 }

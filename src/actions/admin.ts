@@ -12,6 +12,10 @@ import {
   badge,
   badgeClaim,
   birthdayWish,
+  BUCKS_REPEATS,
+  bucksSubmission,
+  bucksTask,
+  type BucksRepeat,
   clockSession,
   cohort,
   counselorVerification,
@@ -25,6 +29,7 @@ import {
   schoolCheckin,
   schoolCheckinFile,
   SCHOOL_STATUSES,
+  serviceHour,
   type SchoolStatus,
   sessionSignup,
   term,
@@ -42,6 +47,7 @@ import { requireAdmin, requireStaff, type Role } from "@/lib/session";
 import { getSettings, saveSettings, type ProgramSettings } from "@/lib/settings";
 import { monthLabel, prettyDate, zonedToday, zonedWallToDate } from "@/lib/dates";
 import { maybeAwardVisitPoints } from "@/lib/clock";
+import { awardBucks, formatHours, getTaskStates, type BucksTask } from "@/lib/bucks";
 import { getEligibility, SCHOOL_STATUS_LABEL } from "@/lib/eligibility";
 import { isMonth } from "@/lib/monthly";
 import {
@@ -674,6 +680,203 @@ export async function saveBadgeAction(_: ActionState, fd: FormData): Promise<Act
   await audit(me.id, id ? "badge.update" : "badge.create", id ? { type: "badge", id } : undefined, { name });
   revalidatePath("/admin/awards");
   return { ok: true, message: "Badge saved." };
+}
+
+/* ───────────────────────── CM2 Bucks & service hours ───────────────────────── */
+
+const clampInt = (v: FormDataEntryValue | null, min: number, max: number) =>
+  Math.max(min, Math.min(max, Math.round(Number(str(v))) || 0));
+
+export async function saveBucksTaskAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const title = str(fd.get("title"));
+  if (title.length < 3) return { error: "Give the task a short title." };
+  const repeat = str(fd.get("repeat")) as BucksRepeat;
+  const values = {
+    title: title.slice(0, 120),
+    description: str(fd.get("description")).slice(0, 500),
+    emoji: str(fd.get("emoji")) || "💵",
+    bucks: clampInt(fd.get("bucks"), 1, 1000),
+    points: clampInt(fd.get("points"), 0, 500),
+    proofRequired: fd.get("proofRequired") === "on",
+    repeat: BUCKS_REPEATS.includes(repeat) ? repeat : "once",
+    active: fd.get("active") === "on",
+    sortOrder: clampInt(fd.get("sortOrder"), 0, 999),
+  };
+  const id = str(fd.get("id"));
+  if (id) await db.update(bucksTask).set(values).where(eq(bucksTask.id, id));
+  else await db.insert(bucksTask).values(values);
+  await audit(me.id, id ? "bucks_task.update" : "bucks_task.create", id ? { type: "bucks_task", id } : undefined, {
+    title,
+    active: values.active,
+  });
+  revalidatePath("/admin/bucks");
+  revalidatePath("/bucks");
+  return { ok: true, message: values.active ? "Task saved. It's live for students. ✅" : "Task saved as a draft." };
+}
+
+export async function toggleBucksTaskAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const id = str(fd.get("id"));
+  const t = await db.query.bucksTask.findFirst({ where: eq(bucksTask.id, id) });
+  if (!t) return { error: "Task not found." };
+  await db.update(bucksTask).set({ active: !t.active }).where(eq(bucksTask.id, id));
+  await audit(me.id, t.active ? "bucks_task.unpublish" : "bucks_task.publish", { type: "bucks_task", id });
+  revalidatePath("/admin/bucks");
+  revalidatePath("/bucks");
+  return { ok: true, message: t.active ? `“${t.title}” is now a draft.` : `“${t.title}” is live! 🚀` };
+}
+
+/** Pays out a task: Bucks, optional points, and a notification. */
+async function grantTask(userId: string, t: BucksTask, by: string, note: string | null) {
+  await awardBucks({ userId, amount: t.bucks, reason: `${t.emoji} ${t.title}`, source: "task", taskId: t.id, by });
+  if (t.points > 0) await awardPoints(userId, t.points, `Task: ${t.title}`, "bucks_task");
+  await notify(
+    userId,
+    `+${t.bucks} CM2 Bucks 💵`,
+    `${t.emoji} ${t.title}${t.points ? ` · +${t.points} points` : ""}${note ? ` · ${note}` : ""}`,
+    "/bucks",
+  );
+}
+
+export async function reviewBucksSubmissionAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  let meta;
+  try {
+    meta = await reviewMeta(fd);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  const id = str(fd.get("id"));
+  const sub = await db.query.bucksSubmission.findFirst({ where: eq(bucksSubmission.id, id), with: { task: true } });
+  if (!sub || sub.status !== "pending") return { error: "This was already reviewed." };
+  await db
+    .update(bucksSubmission)
+    .set({ status: meta.decision, reviewNote: meta.note, reviewedBy: me.id, reviewedAt: new Date() })
+    .where(eq(bucksSubmission.id, id));
+  if (meta.decision === "approved") await grantTask(sub.userId, sub.task, me.id, meta.note);
+  else await notify(sub.userId, `“${sub.task.title}” needs another try`, meta.note ?? undefined, "/bucks");
+  await audit(me.id, `bucks_submission.${meta.decision}`, { type: "bucks_submission", id });
+  revalidatePath("/admin", "layout");
+  revalidatePath("/bucks");
+  return { ok: true, message: meta.decision === "approved" ? `+${sub.task.bucks} CM2 Bucks sent! 💵` : "Sent back." };
+}
+
+export async function giveTaskToStudentsAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const t = await db.query.bucksTask.findFirst({ where: eq(bucksTask.id, str(fd.get("taskId"))) });
+  if (!t) return { error: "Pick a task." };
+  const userIds = [...new Set(fd.getAll("userIds").map((v) => str(v)).filter(Boolean))];
+  if (!userIds.length) return { error: "Pick at least one student." };
+  const note = opt(fd.get("note"));
+  let given = 0;
+  const skipped: string[] = [];
+  for (const userId of userIds) {
+    const state = (await getTaskStates(userId, [t])).get(t.id);
+    if (state === "done" || state === "next_month") {
+      skipped.push(userId);
+      continue;
+    }
+    // A waiting submission for the same task counts as approved now.
+    await db
+      .update(bucksSubmission)
+      .set({ status: "approved", reviewNote: note, reviewedBy: me.id, reviewedAt: new Date() })
+      .where(and(eq(bucksSubmission.userId, userId), eq(bucksSubmission.taskId, t.id), eq(bucksSubmission.status, "pending")));
+    await grantTask(userId, t, me.id, note);
+    given++;
+  }
+  await audit(me.id, "bucks_task.give", { type: "bucks_task", id: t.id }, { given, skipped: skipped.length });
+  revalidatePath("/admin", "layout");
+  revalidatePath("/bucks");
+  if (!given) return { error: "Everyone you picked already earned this task (for this month)." };
+  return {
+    ok: true,
+    message: `+${t.bucks} CM2 Bucks given to ${given} student${given === 1 ? "" : "s"}.${skipped.length ? ` ${skipped.length} skipped (already earned).` : ""}`,
+  };
+}
+
+export async function adjustBucksAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const userId = str(fd.get("userId"));
+  const amount = Number(str(fd.get("amount")));
+  const reason = str(fd.get("reason"));
+  const kind = str(fd.get("kind")) === "redeem" ? "redeem" : "manual";
+  if (!userId) return { error: "Pick a student." };
+  if (!Number.isInteger(amount) || amount <= 0 || amount > 1000) return { error: "Enter a whole number from 1 to 1000." };
+  if (!reason) return { error: kind === "redeem" ? "What did they get with their Bucks?" : "Add a reason." };
+  const signed = kind === "redeem" || str(fd.get("direction")) === "remove" ? -amount : amount;
+  await awardBucks({ userId, amount: signed, reason, source: kind, by: me.id });
+  await notify(
+    userId,
+    signed > 0 ? `+${signed} CM2 Bucks 💵` : kind === "redeem" ? `You spent ${amount} CM2 Bucks 🎁` : `${signed} CM2 Bucks`,
+    reason,
+    "/bucks",
+  );
+  await audit(me.id, `bucks.${kind}`, { type: "user", id: userId }, { amount: signed, reason });
+  revalidatePath("/admin", "layout");
+  revalidatePath("/bucks");
+  return { ok: true, message: `${signed > 0 ? "+" : ""}${signed} CM2 Bucks recorded.` };
+}
+
+export async function reviewServiceHoursAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  let meta;
+  try {
+    meta = await reviewMeta(fd);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  const id = str(fd.get("id"));
+  const h = await db.query.serviceHour.findFirst({ where: eq(serviceHour.id, id) });
+  if (!h || h.status !== "pending") return { error: "These hours were already reviewed." };
+  // Staff may correct the number of hours before approving.
+  const fixed = Number(str(fd.get("hours")));
+  const hours = meta.decision === "approved" && fixed > 0 && fixed <= 24 ? Math.round(fixed * 4) / 4 : h.hours;
+  await db
+    .update(serviceHour)
+    .set({ status: meta.decision, hours, reviewNote: meta.note, reviewedBy: me.id, reviewedAt: new Date() })
+    .where(eq(serviceHour.id, id));
+  await notify(
+    h.userId,
+    meta.decision === "approved" ? `${formatHours(hours)} service hours approved 🌱` : "Service hours need another look",
+    meta.note ?? h.organization,
+    "/bucks#service",
+  );
+  await audit(me.id, `service_hours.${meta.decision}`, { type: "service_hour", id }, { hours });
+  revalidatePath("/admin", "layout");
+  revalidatePath("/bucks");
+  return { ok: true, message: meta.decision === "approved" ? `${formatHours(hours)} hours approved.` : "Sent back." };
+}
+
+export async function addServiceHoursAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const { user: me } = await requireAdmin();
+  const userId = str(fd.get("userId"));
+  const organization = str(fd.get("organization"));
+  const date = str(fd.get("date"));
+  const hours = Number(str(fd.get("hours")));
+  if (!userId) return { error: "Pick a student." };
+  if (organization.length < 2) return { error: "Where did they volunteer?" };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: "Pick the date." };
+  if (!(hours > 0 && hours <= 24 && Number.isInteger(hours * 4))) return { error: "Hours must be 0.25 to 24, in quarter hours." };
+  const [row] = await db
+    .insert(serviceHour)
+    .values({
+      userId,
+      organization: organization.slice(0, 120),
+      activity: opt(fd.get("activity")),
+      date,
+      hours,
+      status: "approved",
+      reviewedBy: me.id,
+      reviewedAt: new Date(),
+      createdBy: me.id,
+    })
+    .returning({ id: serviceHour.id });
+  await notify(userId, `${formatHours(hours)} service hours added 🌱`, organization, "/bucks#service");
+  await audit(me.id, "service_hours.add", { type: "service_hour", id: row.id }, { userId, hours });
+  revalidatePath("/admin", "layout");
+  revalidatePath("/bucks");
+  return { ok: true, message: `${formatHours(hours)} hours added.` };
 }
 
 /* ───────────────────────── Counselor verification ───────────────────────── */

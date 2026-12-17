@@ -5,6 +5,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   primaryKey,
   text,
@@ -429,6 +430,94 @@ export const pointEvent = pgTable(
   (t) => [index("point_month_idx").on(t.month, t.userId)],
 );
 
+/* ───────────────────────── CM2 Bucks & community service ───────────────────────── */
+
+export const BUCKS_REPEATS = ["once", "monthly", "unlimited"] as const;
+export type BucksRepeat = (typeof BUCKS_REPEATS)[number];
+
+/** A way to earn CM2 Bucks ("scavenger hunt" task). `active` = live for students. */
+export const bucksTask = pgTable("bucks_task", {
+  id: id(),
+  title: text("title").notNull(),
+  description: text("description").notNull().default(""),
+  emoji: text("emoji").notNull().default("💵"),
+  bucks: integer("bucks").notNull().default(10),
+  /** Optional leaderboard points awarded alongside the Bucks. */
+  points: integer("points").notNull().default(0),
+  proofRequired: boolean("proof_required").notNull().default(true),
+  repeat: text("repeat").$type<BucksRepeat>().notNull().default("once"),
+  active: boolean("active").notNull().default(false),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: createdAt(),
+});
+
+export const bucksSubmission = pgTable(
+  "bucks_submission",
+  {
+    id: id(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => bucksTask.id, { onDelete: "cascade" }),
+    proofKey: text("proof_key"),
+    contentType: text("content_type"),
+    note: text("note"),
+    status: text("status").$type<ReviewStatus>().notNull().default("pending"),
+    reviewNote: text("review_note"),
+    reviewedBy: text("reviewed_by"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("bucks_submission_user_idx").on(t.userId, t.taskId)],
+);
+
+/** Ledger: balance = SUM(amount). Negative rows are redemptions or corrections. */
+export const bucksEvent = pgTable(
+  "bucks_event",
+  {
+    id: id(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    amount: integer("amount").notNull(),
+    reason: text("reason").notNull(),
+    source: text("source").$type<"task" | "manual" | "redeem">().notNull(),
+    taskId: text("task_id").references(() => bucksTask.id, { onDelete: "set null" }),
+    /** YYYY-MM it was earned (for monthly task limits). */
+    month: text("month").notNull(),
+    createdBy: text("created_by"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("bucks_event_user_idx").on(t.userId)],
+);
+
+export const serviceHour = pgTable(
+  "service_hour",
+  {
+    id: id(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    organization: text("organization").notNull(),
+    activity: text("activity"),
+    date: date("date").notNull(),
+    hours: numeric("hours", { precision: 5, scale: 2, mode: "number" }).notNull(),
+    proofKey: text("proof_key"),
+    contentType: text("content_type"),
+    note: text("note"),
+    status: text("status").$type<ReviewStatus>().notNull().default("pending"),
+    reviewNote: text("review_note"),
+    reviewedBy: text("reviewed_by"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    /** Set when staff added the hours directly. */
+    createdBy: text("created_by"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("service_hour_user_idx").on(t.userId)],
+);
+
 export const scholarOfMonth = pgTable("scholar_of_month", {
   month: text("month").primaryKey(),
   userId: text("user_id")
@@ -722,4 +811,13 @@ export const userBadgeRelations = relations(userBadge, ({ one }) => ({
 export const badgeClaimRelations = relations(badgeClaim, ({ one }) => ({
   user: one(user, { fields: [badgeClaim.userId], references: [user.id] }),
   badge: one(badge, { fields: [badgeClaim.badgeId], references: [badge.id] }),
+}));
+
+export const bucksSubmissionRelations = relations(bucksSubmission, ({ one }) => ({
+  user: one(user, { fields: [bucksSubmission.userId], references: [user.id] }),
+  task: one(bucksTask, { fields: [bucksSubmission.taskId], references: [bucksTask.id] }),
+}));
+
+export const serviceHourRelations = relations(serviceHour, ({ one }) => ({
+  user: one(user, { fields: [serviceHour.userId], references: [user.id] }),
 }));

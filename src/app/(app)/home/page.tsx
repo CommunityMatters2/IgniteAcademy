@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { ArrowUpRight, BookOpen, Cake, ClipboardCheck, Crown, Flame, Megaphone, Pin, Star, Video } from "lucide-react";
+import { ArrowUpRight, BookOpen, Cake, ClipboardCheck, Crown, Flame, Megaphone, Pin, Star, Video, Wallet } from "lucide-react";
 import { ClockCard } from "@/components/app/clock-card";
 import { EligibilityCard } from "@/components/app/eligibility-card";
 import { Avatar } from "@/components/ui/avatar";
@@ -12,6 +12,7 @@ import { TZ, currentMonth, monthLabel, prettyDate, zonedDateTime, zonedToday } f
 import { getLeaderboard, getUserMonthPoints } from "@/lib/leaderboard";
 import { requireStudent } from "@/lib/session";
 import { getClockCardData } from "@/lib/clock";
+import { formatHours, getBucksBalance, getServiceHours } from "@/lib/bucks";
 import { getSettings } from "@/lib/settings";
 import {
   getAnnouncements,
@@ -30,7 +31,7 @@ export default async function HomePage({ searchParams }: PageProps<"/home">) {
   const { user, profile } = await requireStudent();
   const month = currentMonth();
   const settings = await getSettings();
-  const [clock, eligibility, points, board, badges, streak, nextSession, news, forms, birthdays, sp] = await Promise.all([
+  const [clock, eligibility, points, board, badges, streak, nextSession, news, forms, birthdays, sp, bucks, service] = await Promise.all([
     getClockCardData(user.id, settings),
     getEligibility(user.id),
     getUserMonthPoints(user.id, month),
@@ -42,6 +43,8 @@ export default async function HomePage({ searchParams }: PageProps<"/home">) {
     getOpenForms(user.id, profile.cohortId),
     getUpcomingBirthdays(7),
     searchParams,
+    getBucksBalance(user.id),
+    getServiceHours(user.id),
   ]);
   const rankIdx = board.findIndex((r) => r.userId === user.id);
   const rank = rankIdx >= 0 ? rankIdx + 1 : null;
@@ -93,6 +96,23 @@ export default async function HomePage({ searchParams }: PageProps<"/home">) {
       <EligibilityCard eligibility={eligibility} />
 
       <div className="mt-4 grid grid-cols-2 gap-3">
+        <Link
+          href="/bucks"
+          className="group col-span-2 flex items-center gap-4 rounded-3xl border border-gold/40 bg-gradient-to-br from-gold/20 to-transparent p-4 transition-colors hover:border-gold"
+        >
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-gold text-gold-fg">
+            <Wallet className="size-6" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-display text-2xl font-bold tabular-nums">
+              {bucks} <span className="text-base font-semibold">CM2 Bucks</span>
+            </span>
+            <span className="block text-xs text-muted">
+              {formatHours(service.approved)} community service hours · Tap to earn more
+            </span>
+          </span>
+          <ArrowUpRight className="size-4 text-muted transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+        </Link>
         <Link href="/leaderboard" className="group rounded-3xl border border-border bg-surface p-4 transition-colors hover:border-gold/50">
           <div className="flex items-center justify-between">
             <Crown className="size-5 text-gold" />

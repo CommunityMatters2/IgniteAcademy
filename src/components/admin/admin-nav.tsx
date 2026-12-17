@@ -20,6 +20,7 @@ import {
   Settings,
   Sparkles,
   Users,
+  Wallet,
 } from "lucide-react";
 import { Sheet, useSheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -41,6 +42,7 @@ export const adminGroups: { title: string; links: NavLink[] }[] = [
   {
     title: "Recognition",
     links: [
+      { href: "/admin/bucks", label: "CM2 Bucks", icon: Wallet },
       { href: "/admin/awards", label: "Awards", icon: Award },
       { href: "/admin/scholar", label: "Scholar of the Month", icon: Crown },
       { href: "/admin/birthdays", label: "Birthdays", icon: Cake },

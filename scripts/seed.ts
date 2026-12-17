@@ -1,5 +1,5 @@
 /**
- * Creates the first admin account and starter data (badges, a grading period).
+ * Creates the first admin account and starter data (badges, CM2 Bucks tasks, a grading period).
  *
  *   ADMIN_EMAIL=director@cm2.org ADMIN_NAME="Program Director" ADMIN_PASSWORD="…" npm run db:seed
  *
@@ -23,13 +23,39 @@ const BADGES = [
   { slug: "idea-shipped", emoji: "💡", name: "Big Idea", description: "Your idea became part of IGNITE.", color: "purple", points: 20, claimable: false },
 ];
 
+/** Starter CM2 Bucks tasks. Added once (when there are no tasks yet) as drafts, so staff choose which go live. */
+const BUCKS_TASKS: {
+  emoji: string;
+  title: string;
+  description: string;
+  bucks: number;
+  points: number;
+  proofRequired: boolean;
+  repeat: "once" | "monthly" | "unlimited";
+}[] = [
+  { emoji: "📸", title: "Selfie with your guidance counselor", description: "Snap a photo with your school counselor and upload it.", bucks: 25, points: 10, proofRequired: true, repeat: "once" },
+  { emoji: "⏰", title: "2 weeks on time, zero absences", description: "Two school weeks in a row, on time every day. Upload an Infinite Campus screenshot.", bucks: 50, points: 20, proofRequired: true, repeat: "unlimited" },
+  { emoji: "📚", title: "Attend an ORBIT tutoring session", description: "Join a tutoring session and send a screenshot or photo from it.", bucks: 10, points: 5, proofRequired: false, repeat: "unlimited" },
+  { emoji: "📝", title: "Monthly check-in on time", description: "Turn in your monthly school check-in by the deadline.", bucks: 15, points: 0, proofRequired: false, repeat: "monthly" },
+  { emoji: "📈", title: "Raise a grade by a letter", description: "Went from a C to a B? Upload the old and new grade.", bucks: 40, points: 20, proofRequired: true, repeat: "unlimited" },
+  { emoji: "🏆", title: "Make the honor roll", description: "Upload your honor roll certificate or report card.", bucks: 75, points: 30, proofRequired: true, repeat: "monthly" },
+  { emoji: "✉️", title: "Thank-you note to a teacher", description: "Write a teacher a thank-you note. Upload a photo of it before you hand it in.", bucks: 15, points: 5, proofRequired: true, repeat: "monthly" },
+  { emoji: "🎓", title: "Visit a college", description: "Go on a campus tour, in person or virtual. Upload a photo or screenshot.", bucks: 30, points: 10, proofRequired: true, repeat: "unlimited" },
+  { emoji: "🤝", title: "Join a club or team", description: "Sign up for a school club, sport or activity. Upload a photo or flyer.", bucks: 30, points: 10, proofRequired: true, repeat: "once" },
+  { emoji: "📖", title: "Get a library card", description: "Get your public library card and upload a photo of it.", bucks: 15, points: 5, proofRequired: true, repeat: "once" },
+  { emoji: "🙋", title: "Bring a friend to IGNITE", description: "Bring a friend to an IGNITE session. Tell us their name.", bucks: 20, points: 10, proofRequired: false, repeat: "unlimited" },
+  { emoji: "🌱", title: "Reach 10 community service hours", description: "Log 10 approved service hours, then send this task.", bucks: 40, points: 15, proofRequired: false, repeat: "once" },
+  { emoji: "🎉", title: "Attend a CM2 community event", description: "Come to a Community Matters 2 event and snap a photo.", bucks: 25, points: 10, proofRequired: true, repeat: "unlimited" },
+  { emoji: "💼", title: "Meet with a career or college counselor", description: "Talk about your future plans. Upload a selfie or a sign-in sheet.", bucks: 25, points: 10, proofRequired: true, repeat: "once" },
+];
+
 async function main() {
   if (process.env.VERCEL && !process.env.DATABASE_URL) {
     console.warn("⚠ DATABASE_URL not set on Vercel — skipping seed.");
     return;
   }
   const { db } = await import("../src/db");
-  const { badge, term, user, profile } = await import("../src/db/schema");
+  const { badge, bucksTask, term, user, profile } = await import("../src/db/schema");
   const { auth } = await import("../src/lib/auth");
   const { eq } = await import("drizzle-orm");
 
@@ -40,6 +66,12 @@ async function main() {
       .onConflictDoNothing({ target: badge.slug });
   }
   console.log(`✓ ${BADGES.length} starter badges`);
+
+  const anyTask = await db.query.bucksTask.findFirst();
+  if (!anyTask) {
+    await db.insert(bucksTask).values(BUCKS_TASKS.map((t, i) => ({ ...t, active: false, sortOrder: (i + 1) * 10 })));
+    console.log(`✓ ${BUCKS_TASKS.length} starter CM2 Bucks tasks (drafts)`);
+  }
 
   const anyTerm = await db.query.term.findFirst();
   if (!anyTerm) {

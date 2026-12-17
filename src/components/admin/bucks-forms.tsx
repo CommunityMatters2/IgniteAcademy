@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { AdminForm } from "@/components/admin/admin-forms";
 import { StudentPicker, type PickStudent } from "@/components/admin/student-picker";
-import { Field, Input, Select, SubmitButton, Switch, Textarea } from "@/components/ui/form";
+import { Field, FormShell, Input, Select, SubmitButton, Switch, Textarea, useFormAction } from "@/components/ui/form";
 import { cn } from "@/lib/utils";
 import {
   addServiceHoursAction,
@@ -11,6 +11,7 @@ import {
   deleteServiceEventAction,
   deleteServiceHourAction,
   giveTaskToStudentsAction,
+  importServiceSheetAction,
   recordEventHoursAction,
   saveBucksTaskAction,
   saveServiceEventAction,
@@ -397,5 +398,38 @@ export function StudentGoalForm({ userId, goal, programGoal }: { userId: string;
       </Field>
       <SubmitButton block>Save goal</SubmitButton>
     </AdminForm>
+  );
+}
+
+/** Upload the hours sheet: Preview first (nothing saved), then Import. Shows the report inline. */
+export function ImportSheetForm() {
+  const [state, onSubmit, pending] = useFormAction(importServiceSheetAction, undefined);
+  return (
+    <FormShell onSubmit={onSubmit} pending={pending} className="space-y-4">
+      <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
+        <li>In Excel, open the Community Service Hours tab and choose File → Save As → CSV.</li>
+        <li>Pick the file below and tap Preview to check the names match.</li>
+        <li>Tap Import. Running it again later only adds new hours, never duplicates.</li>
+      </ol>
+      <input
+        type="file"
+        name="sheet"
+        accept=".csv,text/csv"
+        required
+        className="block w-full rounded-2xl border border-border bg-surface-2 p-3 text-sm file:mr-3 file:rounded-full file:border-0 file:bg-brand file:px-3 file:py-1.5 file:font-semibold file:text-brand-fg"
+      />
+      <div className="grid grid-cols-2 gap-2">
+        <SubmitButton name="mode" value="preview" variant="secondary" pendingText="Checking…">
+          Preview
+        </SubmitButton>
+        <SubmitButton name="mode" value="apply" pendingText="Importing…">
+          Import
+        </SubmitButton>
+      </div>
+      {state?.error && <p className="rounded-2xl bg-danger-soft px-3 py-2 text-sm text-danger">{state.error}</p>}
+      {state?.ok && state.message && (
+        <div className="max-h-72 overflow-y-auto rounded-2xl bg-surface-2 px-3 py-2 text-sm whitespace-pre-line">{state.message}</div>
+      )}
+    </FormShell>
   );
 }

@@ -56,10 +56,10 @@ export function TaskForm({ t }: { t?: Task }) {
         />
       </Field>
       <div className="grid grid-cols-3 gap-3">
-        <Field label="CM2 Bucks">
-          <Input name="bucks" type="number" min={1} max={1000} required defaultValue={t?.bucks ?? 25} />
+        <Field label="CM2 Bucks" hint="0 = no Bucks">
+          <Input name="bucks" type="number" min={0} max={1000} required defaultValue={t?.bucks ?? 25} />
         </Field>
-        <Field label="Points" hint="0 = none">
+        <Field label="Points" hint="0 = no points">
           <Input name="points" type="number" min={0} max={500} defaultValue={t?.points ?? 0} />
         </Field>
         <Field label="Order" hint="Lower = first">
@@ -105,7 +105,7 @@ export function GiveTaskForm({
   cohorts,
   defaultTaskId,
 }: {
-  tasks: { id: string; title: string; emoji: string; bucks: number }[];
+  tasks: { id: string; title: string; emoji: string; reward: string }[];
   students: PickStudent[];
   cohorts: { id: string; name: string }[];
   defaultTaskId?: string;
@@ -120,7 +120,7 @@ export function GiveTaskForm({
           </option>
           {tasks.map((t) => (
             <option key={t.id} value={t.id}>
-              {t.emoji} {t.title} (+{t.bucks})
+              {t.emoji} {t.title} ({t.reward})
             </option>
           ))}
         </Select>
@@ -130,7 +130,7 @@ export function GiveTaskForm({
         <Input name="note" maxLength={200} placeholder="Great job this week! 🔥" />
       </Field>
       <SubmitButton block variant="gold" disabled={!picked.length}>
-        Give CM2 Bucks to {picked.length || "…"} student{picked.length === 1 ? "" : "s"}
+        Give to {picked.length || "…"} student{picked.length === 1 ? "" : "s"}
       </SubmitButton>
     </AdminForm>
   );

@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, sql, sum } from "drizzle-orm";
+import { and, asc, desc, eq, ne, sql, sum } from "drizzle-orm";
 import { db } from "@/db";
 import { bucksEvent, bucksSubmission, bucksTask, profile, serviceEvent, serviceHour } from "@/db/schema";
 import { getSettings } from "@/lib/settings";
@@ -30,6 +30,14 @@ export function formatHours(h: number) {
   return Number.isInteger(h) ? String(h) : h.toFixed(2).replace(/0$/, "");
 }
 
+/** What a task pays: "+25 CM2 Bucks · +10 points", "+10 points" or "+25 CM2 Bucks". */
+export function rewardLabel(t: { bucks: number; points: number }, short = false) {
+  const parts = [];
+  if (t.bucks > 0) parts.push(`+${t.bucks} ${short ? "Bucks" : "CM2 Bucks"}`);
+  if (t.points > 0) parts.push(`+${t.points} ${short ? "pts" : "points"}`);
+  return parts.join(" · ");
+}
+
 export async function awardBucks(opts: {
   userId: string;
   amount: number;
@@ -38,7 +46,9 @@ export async function awardBucks(opts: {
   taskId?: string | null;
   by?: string | null;
 }) {
-  if (!opts.amount) return;
+  // A 0-Bucks row is still written for tasks: it records that the task was completed
+  // (for one-time / monthly limits) even when the task only gives points.
+  if (!opts.amount && opts.source !== "task") return;
   await db.insert(bucksEvent).values({
     userId: opts.userId,
     amount: opts.amount,
@@ -81,7 +91,12 @@ export async function getTaskState(userId: string, task: BucksTask) {
 }
 
 export async function getBucksHistory(userId: string, limit = 10) {
-  return db.select().from(bucksEvent).where(eq(bucksEvent.userId, userId)).orderBy(desc(bucksEvent.createdAt)).limit(limit);
+  return db
+    .select()
+    .from(bucksEvent)
+    .where(and(eq(bucksEvent.userId, userId), ne(bucksEvent.amount, 0)))
+    .orderBy(desc(bucksEvent.createdAt))
+    .limit(limit);
 }
 
 /** Bucks balance and approved service hours for every user (admin tables). */

@@ -10,6 +10,7 @@ import { bucksSubmission, bucksTask, serviceHour } from "@/db/schema";
 import {
   REPEAT_LABEL,
   formatHours,
+  rewardLabel,
   getBucksBalance,
   getBucksHistory,
   getServiceEvents,
@@ -52,8 +53,8 @@ function TaskCard({ t, state }: { t: BucksTask; state: TaskState }) {
         <span className="block leading-tight font-semibold">{t.title}</span>
         {t.description && <span className="mt-0.5 block text-xs text-muted">{t.description}</span>}
         <span className="mt-2 flex flex-wrap gap-1.5">
-          <Pill tone="gold">+{t.bucks} Bucks</Pill>
-          {t.points > 0 && <Pill>+{t.points} pts</Pill>}
+          {t.bucks > 0 && <Pill tone="gold">+{t.bucks} Bucks</Pill>}
+          {t.points > 0 && <Pill tone={t.bucks ? "neutral" : "blue"}>+{t.points} pts</Pill>}
           <Pill tone={STATE_PILL[state].tone}>{STATE_PILL[state].label}</Pill>
         </span>
       </span>
@@ -149,7 +150,7 @@ export default async function BucksPage({ searchParams }: PageProps<"/bucks">) {
                 key={`${t.id}-${String(sp.task)}`}
                 defaultOpen={sp.task === t.id}
                 title={`${t.emoji} ${t.title}`}
-                description={`${t.description ? `${t.description} · ` : ""}+${t.bucks} CM2 Bucks${t.points ? ` · +${t.points} points` : ""} · ${REPEAT_LABEL[t.repeat]}`}
+                description={`${t.description ? `${t.description} · ` : ""}${rewardLabel(t)} · ${REPEAT_LABEL[t.repeat]}`}
                 trigger={
                   <button type="button" className="block w-full">
                     <TaskCard t={t} state={state} />

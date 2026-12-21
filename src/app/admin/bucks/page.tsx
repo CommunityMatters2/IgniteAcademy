@@ -21,7 +21,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { db } from "@/db";
 import { bucksTask, serviceHour } from "@/db/schema";
 import { getCohorts, getPendingCounts, getPickableStudents } from "@/lib/admin-data";
-import { REPEAT_LABEL, formatHours, getAllBalances, getCustomGoals, getServiceEvents, getTaskEarnedCounts } from "@/lib/bucks";
+import { REPEAT_LABEL, formatHours, rewardLabel, getAllBalances, getCustomGoals, getServiceEvents, getTaskEarnedCounts } from "@/lib/bucks";
 import { getSettings } from "@/lib/settings";
 import { prettyDate, zonedToday } from "@/lib/dates";
 import { requireAdmin } from "@/lib/session";
@@ -101,7 +101,7 @@ async function Tasks({
     getTaskEarnedCounts(),
   ]);
   const live = tasks.filter((t) => t.active).length;
-  const pickTasks = tasks.map((t) => ({ id: t.id, title: t.title, emoji: t.emoji, bucks: t.bucks }));
+  const pickTasks = tasks.map((t) => ({ id: t.id, title: t.title, emoji: t.emoji, reward: rewardLabel(t, true) }));
 
   return (
     <>
@@ -132,8 +132,10 @@ async function Tasks({
                 <p className="font-semibold">{t.title}</p>
                 {t.description && <p className="text-xs text-muted">{t.description}</p>}
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  <Pill tone="gold">+{t.bucks} Bucks</Pill>
-                  {t.points > 0 && <Pill>+{t.points} pts</Pill>}
+                  {t.bucks > 0 && <Pill tone="gold">+{t.bucks} Bucks</Pill>}
+                  {t.points > 0 && <Pill tone={t.bucks ? "neutral" : "blue"}>+{t.points} pts</Pill>}
+                  {!t.bucks && <Pill>Points only</Pill>}
+                  {!t.points && <Pill>Bucks only</Pill>}
                   <Pill tone="blue">{REPEAT_LABEL[t.repeat]}</Pill>
                   {t.proofRequired && <Pill>📷 Proof</Pill>}
                   <Pill>{earned.get(t.id) ?? 0} earned</Pill>

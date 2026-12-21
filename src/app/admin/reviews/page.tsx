@@ -17,7 +17,7 @@ import {
   reviewReportCardAction,
   reviewServiceHoursAction,
 } from "@/actions/admin";
-import { formatHours, getAllBalances } from "@/lib/bucks";
+import { formatHours, getAllBalances, rewardLabel } from "@/lib/bucks";
 import { getPendingCounts } from "@/lib/admin-data";
 import { monthLabel, prettyDate } from "@/lib/dates";
 import { NO_GPA } from "@/lib/monthly";
@@ -360,7 +360,7 @@ async function BucksSubmissions() {
             <span>
               <span className="block font-semibold">{c.task.title}</span>
               <span className="block text-xs text-muted">
-                +{c.task.bucks} CM2 Bucks{c.task.points ? ` · +${c.task.points} pts` : ""}
+                {rewardLabel(c.task)}
                 {c.task.description ? ` · ${c.task.description}` : ""}
               </span>
             </span>

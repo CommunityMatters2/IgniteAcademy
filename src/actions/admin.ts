@@ -48,7 +48,7 @@ import { requireAdmin, requireStaff, type Role } from "@/lib/session";
 import { getSettings, saveSettings, type ProgramSettings } from "@/lib/settings";
 import { monthLabel, prettyDate, zonedToday, zonedWallToDate } from "@/lib/dates";
 import { maybeAwardVisitPoints } from "@/lib/clock";
-import { awardBucks, formatHours, getTaskStates, type BucksTask } from "@/lib/bucks";
+import { awardBucks, formatHours, getTaskStates, rewardLabel, type BucksTask } from "@/lib/bucks";
 import { ImportError, importServiceSheet } from "@/lib/service-import";
 import { getEligibility, SCHOOL_STATUS_LABEL } from "@/lib/eligibility";
 import { isMonth } from "@/lib/monthly";
@@ -698,13 +698,14 @@ export async function saveBucksTaskAction(_: ActionState, fd: FormData): Promise
     title: title.slice(0, 120),
     description: str(fd.get("description")).slice(0, 500),
     emoji: str(fd.get("emoji")) || "💵",
-    bucks: clampInt(fd.get("bucks"), 1, 1000),
+    bucks: clampInt(fd.get("bucks"), 0, 1000),
     points: clampInt(fd.get("points"), 0, 500),
     proofRequired: fd.get("proofRequired") === "on",
     repeat: BUCKS_REPEATS.includes(repeat) ? repeat : "once",
     active: fd.get("active") === "on",
     sortOrder: clampInt(fd.get("sortOrder"), 0, 999),
   };
+  if (!values.bucks && !values.points) return { error: "Give the task CM2 Bucks, points, or both." };
   const id = str(fd.get("id"));
   if (id) await db.update(bucksTask).set(values).where(eq(bucksTask.id, id));
   else await db.insert(bucksTask).values(values);
@@ -733,12 +734,7 @@ export async function toggleBucksTaskAction(_: ActionState, fd: FormData): Promi
 async function grantTask(userId: string, t: BucksTask, by: string, note: string | null) {
   await awardBucks({ userId, amount: t.bucks, reason: `${t.emoji} ${t.title}`, source: "task", taskId: t.id, by });
   if (t.points > 0) await awardPoints(userId, t.points, `Task: ${t.title}`, "bucks_task");
-  await notify(
-    userId,
-    `+${t.bucks} CM2 Bucks 💵`,
-    `${t.emoji} ${t.title}${t.points ? ` · +${t.points} points` : ""}${note ? ` · ${note}` : ""}`,
-    "/bucks",
-  );
+  await notify(userId, `${rewardLabel(t)} ${t.bucks ? "💵" : "⭐"}`, `${t.emoji} ${t.title}${note ? ` · ${note}` : ""}`, "/bucks");
 }
 
 export async function reviewBucksSubmissionAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -761,7 +757,7 @@ export async function reviewBucksSubmissionAction(_: ActionState, fd: FormData):
   await audit(me.id, `bucks_submission.${meta.decision}`, { type: "bucks_submission", id });
   revalidatePath("/admin", "layout");
   revalidatePath("/bucks");
-  return { ok: true, message: meta.decision === "approved" ? `+${sub.task.bucks} CM2 Bucks sent! 💵` : "Sent back." };
+  return { ok: true, message: meta.decision === "approved" ? `Approved: ${rewardLabel(sub.task)} sent!` : "Sent back." };
 }
 
 export async function giveTaskToStudentsAction(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -793,7 +789,7 @@ export async function giveTaskToStudentsAction(_: ActionState, fd: FormData): Pr
   if (!given) return { error: "Everyone you picked already earned this task (for this month)." };
   return {
     ok: true,
-    message: `+${t.bucks} CM2 Bucks given to ${given} student${given === 1 ? "" : "s"}.${skipped.length ? ` ${skipped.length} skipped (already earned).` : ""}`,
+    message: `${rewardLabel(t)} given to ${given} student${given === 1 ? "" : "s"}.${skipped.length ? ` ${skipped.length} skipped (already earned).` : ""}`,
   };
 }
 
